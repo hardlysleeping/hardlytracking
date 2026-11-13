@@ -1,4 +1,5 @@
 import "./app.css";
+import "../hardlyui-overrides.css";
 import { mount } from "svelte";
 import App from "./App.svelte";
 import { installNativeGestures } from "./lib/native-gestures";

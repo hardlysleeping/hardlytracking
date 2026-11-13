@@ -2473,6 +2473,444 @@
           "type": "string",
           "const": "sql:deny-select",
           "markdownDescription": "Denies the select command without any pre-configured scope."
+        },
+        {
+          "description": "Default inspector read/export commands (open, close, getState, exportContext)\n#### This default permission set includes:\n\n- `allow-open`\n- `allow-close`\n- `allow-get-state`\n- `allow-export-context`\n- `allow-copy-context-bundle`\n- `allow-copy-screenshot-path`\n- `allow-open-screenshot-folder`",
+          "type": "string",
+          "const": "visual-editor:default",
+          "markdownDescription": "Default inspector read/export commands (open, close, getState, exportContext)\n#### This default permission set includes:\n\n- `allow-open`\n- `allow-close`\n- `allow-get-state`\n- `allow-export-context`\n- `allow-copy-context-bundle`\n- `allow-copy-screenshot-path`\n- `allow-open-screenshot-folder`"
+        },
+        {
+          "description": "Full visual editor plugin access\n#### This permission set includes:\n\n- `allow-open`\n- `allow-close`\n- `allow-get-state`\n- `allow-export-context`\n- `allow-enable`\n- `allow-disable`\n- `allow-toggle`\n- `allow-set-target-webview`\n- `allow-pin-target-webview`\n- `allow-unpin-target-webview`\n- `allow-revalidate`\n- `allow-clear-session`\n- `allow-capture`\n- `allow-save-capture-image`\n- `allow-read-capture-image`\n- `allow-copy-screenshot-image`\n- `allow-emit-state`\n- `allow-report-selection`\n- `allow-notify-navigation`\n- `allow-set-issue-text`\n- `allow-remove-element`\n- `allow-remove-capture`\n- `allow-set-primary-capture`\n- `allow-set-capture-included`\n- `allow-update-settings`\n- `allow-preview-style`\n- `allow-commit-edit`\n- `allow-undo-edit`\n- `allow-redo-edit`\n- `allow-copy-context-bundle`\n- `allow-copy-screenshot-path`\n- `allow-open-screenshot-folder`\n- `allow-hard-reload`\n- `allow-toggle-devtools`",
+          "type": "string",
+          "const": "visual-editor:all",
+          "markdownDescription": "Full visual editor plugin access\n#### This permission set includes:\n\n- `allow-open`\n- `allow-close`\n- `allow-get-state`\n- `allow-export-context`\n- `allow-enable`\n- `allow-disable`\n- `allow-toggle`\n- `allow-set-target-webview`\n- `allow-pin-target-webview`\n- `allow-unpin-target-webview`\n- `allow-revalidate`\n- `allow-clear-session`\n- `allow-capture`\n- `allow-save-capture-image`\n- `allow-read-capture-image`\n- `allow-copy-screenshot-image`\n- `allow-emit-state`\n- `allow-report-selection`\n- `allow-notify-navigation`\n- `allow-set-issue-text`\n- `allow-remove-element`\n- `allow-remove-capture`\n- `allow-set-primary-capture`\n- `allow-set-capture-included`\n- `allow-update-settings`\n- `allow-preview-style`\n- `allow-commit-edit`\n- `allow-undo-edit`\n- `allow-redo-edit`\n- `allow-copy-context-bundle`\n- `allow-copy-screenshot-path`\n- `allow-open-screenshot-folder`\n- `allow-hard-reload`\n- `allow-toggle-devtools`"
+        },
+        {
+          "description": "Screenshot capture command\n#### This permission set includes:\n\n- `allow-capture`\n- `allow-save-capture-image`\n- `allow-read-capture-image`",
+          "type": "string",
+          "const": "visual-editor:capture",
+          "markdownDescription": "Screenshot capture command\n#### This permission set includes:\n\n- `allow-capture`\n- `allow-save-capture-image`\n- `allow-read-capture-image`"
+        },
+        {
+          "description": "Development-only HardlyUI visual editing and transaction history\n#### This permission set includes:\n\n- `allow-preview-style`\n- `allow-commit-edit`\n- `allow-undo-edit`\n- `allow-redo-edit`",
+          "type": "string",
+          "const": "visual-editor:editing",
+          "markdownDescription": "Development-only HardlyUI visual editing and transaction history\n#### This permission set includes:\n\n- `allow-preview-style`\n- `allow-commit-edit`\n- `allow-undo-edit`\n- `allow-redo-edit`"
+        },
+        {
+          "description": "Selection and session control commands\n#### This permission set includes:\n\n- `allow-enable`\n- `allow-disable`\n- `allow-toggle`\n- `allow-set-target-webview`\n- `allow-pin-target-webview`\n- `allow-unpin-target-webview`\n- `allow-revalidate`\n- `allow-clear-session`\n- `allow-hard-reload`\n- `allow-report-selection`\n- `allow-notify-navigation`\n- `allow-set-issue-text`\n- `allow-remove-element`\n- `allow-remove-capture`\n- `allow-set-primary-capture`\n- `allow-set-capture-included`\n- `allow-update-settings`",
+          "type": "string",
+          "const": "visual-editor:inspect",
+          "markdownDescription": "Selection and session control commands\n#### This permission set includes:\n\n- `allow-enable`\n- `allow-disable`\n- `allow-toggle`\n- `allow-set-target-webview`\n- `allow-pin-target-webview`\n- `allow-unpin-target-webview`\n- `allow-revalidate`\n- `allow-clear-session`\n- `allow-hard-reload`\n- `allow-report-selection`\n- `allow-notify-navigation`\n- `allow-set-issue-text`\n- `allow-remove-element`\n- `allow-remove-capture`\n- `allow-set-primary-capture`\n- `allow-set-capture-included`\n- `allow-update-settings`"
+        },
+        {
+          "description": "Enables the capture command without any pre-configured scope.",
+          "type": "string",
+          "const": "visual-editor:allow-capture",
+          "markdownDescription": "Enables the capture command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the clear_session command without any pre-configured scope.",
+          "type": "string",
+          "const": "visual-editor:allow-clear-session",
+          "markdownDescription": "Enables the clear_session command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the close command without any pre-configured scope.",
+          "type": "string",
+          "const": "visual-editor:allow-close",
+          "markdownDescription": "Enables the close command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the commit_edit command without any pre-configured scope.",
+          "type": "string",
+          "const": "visual-editor:allow-commit-edit",
+          "markdownDescription": "Enables the commit_edit command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the copy_context_bundle command without any pre-configured scope.",
+          "type": "string",
+          "const": "visual-editor:allow-copy-context-bundle",
+          "markdownDescription": "Enables the copy_context_bundle command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the copy_screenshot_image command without any pre-configured scope.",
+          "type": "string",
+          "const": "visual-editor:allow-copy-screenshot-image",
+          "markdownDescription": "Enables the copy_screenshot_image command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the copy_screenshot_path command without any pre-configured scope.",
+          "type": "string",
+          "const": "visual-editor:allow-copy-screenshot-path",
+          "markdownDescription": "Enables the copy_screenshot_path command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the disable command without any pre-configured scope.",
+          "type": "string",
+          "const": "visual-editor:allow-disable",
+          "markdownDescription": "Enables the disable command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the emit_state command without any pre-configured scope.",
+          "type": "string",
+          "const": "visual-editor:allow-emit-state",
+          "markdownDescription": "Enables the emit_state command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the enable command without any pre-configured scope.",
+          "type": "string",
+          "const": "visual-editor:allow-enable",
+          "markdownDescription": "Enables the enable command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the export_context command without any pre-configured scope.",
+          "type": "string",
+          "const": "visual-editor:allow-export-context",
+          "markdownDescription": "Enables the export_context command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the get_state command without any pre-configured scope.",
+          "type": "string",
+          "const": "visual-editor:allow-get-state",
+          "markdownDescription": "Enables the get_state command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the hard_reload command without any pre-configured scope.",
+          "type": "string",
+          "const": "visual-editor:allow-hard-reload",
+          "markdownDescription": "Enables the hard_reload command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the notify_navigation command without any pre-configured scope.",
+          "type": "string",
+          "const": "visual-editor:allow-notify-navigation",
+          "markdownDescription": "Enables the notify_navigation command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the open command without any pre-configured scope.",
+          "type": "string",
+          "const": "visual-editor:allow-open",
+          "markdownDescription": "Enables the open command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the open_screenshot_folder command without any pre-configured scope.",
+          "type": "string",
+          "const": "visual-editor:allow-open-screenshot-folder",
+          "markdownDescription": "Enables the open_screenshot_folder command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the pin_target_webview command without any pre-configured scope.",
+          "type": "string",
+          "const": "visual-editor:allow-pin-target-webview",
+          "markdownDescription": "Enables the pin_target_webview command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the preview_style command without any pre-configured scope.",
+          "type": "string",
+          "const": "visual-editor:allow-preview-style",
+          "markdownDescription": "Enables the preview_style command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the read_capture_image command without any pre-configured scope.",
+          "type": "string",
+          "const": "visual-editor:allow-read-capture-image",
+          "markdownDescription": "Enables the read_capture_image command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the redo_edit command without any pre-configured scope.",
+          "type": "string",
+          "const": "visual-editor:allow-redo-edit",
+          "markdownDescription": "Enables the redo_edit command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the remove_capture command without any pre-configured scope.",
+          "type": "string",
+          "const": "visual-editor:allow-remove-capture",
+          "markdownDescription": "Enables the remove_capture command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the remove_element command without any pre-configured scope.",
+          "type": "string",
+          "const": "visual-editor:allow-remove-element",
+          "markdownDescription": "Enables the remove_element command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the report_selection command without any pre-configured scope.",
+          "type": "string",
+          "const": "visual-editor:allow-report-selection",
+          "markdownDescription": "Enables the report_selection command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the revalidate command without any pre-configured scope.",
+          "type": "string",
+          "const": "visual-editor:allow-revalidate",
+          "markdownDescription": "Enables the revalidate command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the save_capture_image command without any pre-configured scope.",
+          "type": "string",
+          "const": "visual-editor:allow-save-capture-image",
+          "markdownDescription": "Enables the save_capture_image command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the set_capture_included command without any pre-configured scope.",
+          "type": "string",
+          "const": "visual-editor:allow-set-capture-included",
+          "markdownDescription": "Enables the set_capture_included command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the set_issue_text command without any pre-configured scope.",
+          "type": "string",
+          "const": "visual-editor:allow-set-issue-text",
+          "markdownDescription": "Enables the set_issue_text command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the set_primary_capture command without any pre-configured scope.",
+          "type": "string",
+          "const": "visual-editor:allow-set-primary-capture",
+          "markdownDescription": "Enables the set_primary_capture command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the set_target_webview command without any pre-configured scope.",
+          "type": "string",
+          "const": "visual-editor:allow-set-target-webview",
+          "markdownDescription": "Enables the set_target_webview command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the toggle command without any pre-configured scope.",
+          "type": "string",
+          "const": "visual-editor:allow-toggle",
+          "markdownDescription": "Enables the toggle command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the toggle_devtools command without any pre-configured scope.",
+          "type": "string",
+          "const": "visual-editor:allow-toggle-devtools",
+          "markdownDescription": "Enables the toggle_devtools command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the undo_edit command without any pre-configured scope.",
+          "type": "string",
+          "const": "visual-editor:allow-undo-edit",
+          "markdownDescription": "Enables the undo_edit command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the unpin_target_webview command without any pre-configured scope.",
+          "type": "string",
+          "const": "visual-editor:allow-unpin-target-webview",
+          "markdownDescription": "Enables the unpin_target_webview command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the update_settings command without any pre-configured scope.",
+          "type": "string",
+          "const": "visual-editor:allow-update-settings",
+          "markdownDescription": "Enables the update_settings command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the capture command without any pre-configured scope.",
+          "type": "string",
+          "const": "visual-editor:deny-capture",
+          "markdownDescription": "Denies the capture command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the clear_session command without any pre-configured scope.",
+          "type": "string",
+          "const": "visual-editor:deny-clear-session",
+          "markdownDescription": "Denies the clear_session command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the close command without any pre-configured scope.",
+          "type": "string",
+          "const": "visual-editor:deny-close",
+          "markdownDescription": "Denies the close command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the commit_edit command without any pre-configured scope.",
+          "type": "string",
+          "const": "visual-editor:deny-commit-edit",
+          "markdownDescription": "Denies the commit_edit command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the copy_context_bundle command without any pre-configured scope.",
+          "type": "string",
+          "const": "visual-editor:deny-copy-context-bundle",
+          "markdownDescription": "Denies the copy_context_bundle command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the copy_screenshot_image command without any pre-configured scope.",
+          "type": "string",
+          "const": "visual-editor:deny-copy-screenshot-image",
+          "markdownDescription": "Denies the copy_screenshot_image command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the copy_screenshot_path command without any pre-configured scope.",
+          "type": "string",
+          "const": "visual-editor:deny-copy-screenshot-path",
+          "markdownDescription": "Denies the copy_screenshot_path command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the disable command without any pre-configured scope.",
+          "type": "string",
+          "const": "visual-editor:deny-disable",
+          "markdownDescription": "Denies the disable command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the emit_state command without any pre-configured scope.",
+          "type": "string",
+          "const": "visual-editor:deny-emit-state",
+          "markdownDescription": "Denies the emit_state command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the enable command without any pre-configured scope.",
+          "type": "string",
+          "const": "visual-editor:deny-enable",
+          "markdownDescription": "Denies the enable command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the export_context command without any pre-configured scope.",
+          "type": "string",
+          "const": "visual-editor:deny-export-context",
+          "markdownDescription": "Denies the export_context command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the get_state command without any pre-configured scope.",
+          "type": "string",
+          "const": "visual-editor:deny-get-state",
+          "markdownDescription": "Denies the get_state command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the hard_reload command without any pre-configured scope.",
+          "type": "string",
+          "const": "visual-editor:deny-hard-reload",
+          "markdownDescription": "Denies the hard_reload command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the notify_navigation command without any pre-configured scope.",
+          "type": "string",
+          "const": "visual-editor:deny-notify-navigation",
+          "markdownDescription": "Denies the notify_navigation command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the open command without any pre-configured scope.",
+          "type": "string",
+          "const": "visual-editor:deny-open",
+          "markdownDescription": "Denies the open command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the open_screenshot_folder command without any pre-configured scope.",
+          "type": "string",
+          "const": "visual-editor:deny-open-screenshot-folder",
+          "markdownDescription": "Denies the open_screenshot_folder command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the pin_target_webview command without any pre-configured scope.",
+          "type": "string",
+          "const": "visual-editor:deny-pin-target-webview",
+          "markdownDescription": "Denies the pin_target_webview command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the preview_style command without any pre-configured scope.",
+          "type": "string",
+          "const": "visual-editor:deny-preview-style",
+          "markdownDescription": "Denies the preview_style command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the read_capture_image command without any pre-configured scope.",
+          "type": "string",
+          "const": "visual-editor:deny-read-capture-image",
+          "markdownDescription": "Denies the read_capture_image command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the redo_edit command without any pre-configured scope.",
+          "type": "string",
+          "const": "visual-editor:deny-redo-edit",
+          "markdownDescription": "Denies the redo_edit command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the remove_capture command without any pre-configured scope.",
+          "type": "string",
+          "const": "visual-editor:deny-remove-capture",
+          "markdownDescription": "Denies the remove_capture command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the remove_element command without any pre-configured scope.",
+          "type": "string",
+          "const": "visual-editor:deny-remove-element",
+          "markdownDescription": "Denies the remove_element command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the report_selection command without any pre-configured scope.",
+          "type": "string",
+          "const": "visual-editor:deny-report-selection",
+          "markdownDescription": "Denies the report_selection command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the revalidate command without any pre-configured scope.",
+          "type": "string",
+          "const": "visual-editor:deny-revalidate",
+          "markdownDescription": "Denies the revalidate command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the save_capture_image command without any pre-configured scope.",
+          "type": "string",
+          "const": "visual-editor:deny-save-capture-image",
+          "markdownDescription": "Denies the save_capture_image command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the set_capture_included command without any pre-configured scope.",
+          "type": "string",
+          "const": "visual-editor:deny-set-capture-included",
+          "markdownDescription": "Denies the set_capture_included command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the set_issue_text command without any pre-configured scope.",
+          "type": "string",
+          "const": "visual-editor:deny-set-issue-text",
+          "markdownDescription": "Denies the set_issue_text command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the set_primary_capture command without any pre-configured scope.",
+          "type": "string",
+          "const": "visual-editor:deny-set-primary-capture",
+          "markdownDescription": "Denies the set_primary_capture command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the set_target_webview command without any pre-configured scope.",
+          "type": "string",
+          "const": "visual-editor:deny-set-target-webview",
+          "markdownDescription": "Denies the set_target_webview command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the toggle command without any pre-configured scope.",
+          "type": "string",
+          "const": "visual-editor:deny-toggle",
+          "markdownDescription": "Denies the toggle command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the toggle_devtools command without any pre-configured scope.",
+          "type": "string",
+          "const": "visual-editor:deny-toggle-devtools",
+          "markdownDescription": "Denies the toggle_devtools command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the undo_edit command without any pre-configured scope.",
+          "type": "string",
+          "const": "visual-editor:deny-undo-edit",
+          "markdownDescription": "Denies the undo_edit command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the unpin_target_webview command without any pre-configured scope.",
+          "type": "string",
+          "const": "visual-editor:deny-unpin-target-webview",
+          "markdownDescription": "Denies the unpin_target_webview command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the update_settings command without any pre-configured scope.",
+          "type": "string",
+          "const": "visual-editor:deny-update-settings",
+          "markdownDescription": "Denies the update_settings command without any pre-configured scope."
         }
       ]
     },

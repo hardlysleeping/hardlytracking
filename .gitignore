@@ -2,6 +2,7 @@ node_modules/
 dist/
 dist.orphan-*/
 .DS_Store
+.hardlyui/
 *.log
 .vite/
 
