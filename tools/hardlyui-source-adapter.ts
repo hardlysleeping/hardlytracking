@@ -27,6 +27,8 @@ export type HardlyUiSourceOptions = {
   endpoint?: string;
   /** Source history file, relative to the Vite project root. */
   historyFile?: string;
+  /** Media library folder served to the app while editing. */
+  mediaUrlPrefix?: string;
 };
 
 const DEFAULT_ORIGINS = ["tauri://localhost", "http://tauri.localhost"];
@@ -53,6 +55,7 @@ export function hardlyUiSourceLocator(options: HardlyUiSourceOptions = {}): Plug
   const origins = options.origins ?? DEFAULT_ORIGINS;
   const endpoint = options.endpoint ?? "/__hardlyui/source-text";
   const historyFile = options.historyFile ?? path.join(".hardlyui", "source-history.json");
+  const mediaUrlPrefix = options.mediaUrlPrefix ?? "/__hardlyui/media/";
 
   return {
     name: "hardlyui-svelte-source-locator",
@@ -79,6 +82,42 @@ export function hardlyUiSourceLocator(options: HardlyUiSourceOptions = {}): Plug
         }
         if (request.method !== "POST") return next();
         void editSource(request, response, server, projectRoot, historyFile);
+      });
+      // Pictures the inspector uploaded. Read-only and path-checked: only a
+      // plain name with a known picture extension inside .hardlyui/media is
+      // reachable, so no request can walk out of the folder.
+      server.middlewares.use(mediaUrlPrefix, (request, response, next) => {
+        if (request.method !== "GET" && request.method !== "HEAD") return next();
+        const name = decodeURIComponent((request.url ?? "").split("?")[0] ?? "").replace(/^\/+/, "");
+        const type = mediaContentType(name);
+        if (!type) {
+          response.statusCode = 404;
+          response.end("Unknown picture");
+          return;
+        }
+        const file = path.join(projectRoot, ".hardlyui", "media", name);
+        let stat: fs.Stats;
+        try {
+          stat = fs.statSync(file);
+        } catch {
+          response.statusCode = 404;
+          response.end("Picture not found");
+          return;
+        }
+        if (!stat.isFile()) {
+          response.statusCode = 404;
+          response.end("Picture not found");
+          return;
+        }
+        response.setHeader("content-type", type);
+        response.setHeader("content-length", stat.size);
+        response.setHeader("cache-control", "no-cache");
+        if (request.method === "HEAD") {
+          response.statusCode = 200;
+          response.end();
+          return;
+        }
+        fs.createReadStream(file).pipe(response);
       });
     },
     transform(source, id) {
@@ -395,6 +434,20 @@ function writeSource(filename: string, value: string) {
 async function reloadSourceModule(server: ViteDevServer, filename: string) {
   const module = server.moduleGraph.getModuleById(filename);
   if (module) await server.reloadModule(module);
+}
+
+/** Content type for a stored picture name, or null when it is not one. */
+function mediaContentType(name: string): string | null {
+  if (!/^[a-z0-9][a-z0-9._-]{0,95}$/.test(name) || name.includes("..")) return null;
+  const extension = name.slice(name.lastIndexOf(".") + 1).toLowerCase();
+  return ({
+    png: "image/png",
+    jpg: "image/jpeg",
+    jpeg: "image/jpeg",
+    webp: "image/webp",
+    gif: "image/gif",
+    svg: "image/svg+xml",
+  } as Record<string, string>)[extension] ?? null;
 }
 
 function sendJson(response: ServerResponse, value: unknown) {
