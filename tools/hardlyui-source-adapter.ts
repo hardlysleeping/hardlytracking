@@ -265,12 +265,17 @@ async function editSource(
 }
 
 function validateComponentMarkup(markup: string): void {
+  const maxStyleDeclarations = 40;
   const fragment = parse(markup, { modern: true }).fragment;
-  const allowedTags = new Set(["div", "p", "span", "button"]);
+  const allowedTags = new Set(["div", "p", "span", "button", "img"]);
   const allowedStyleProperties = new Set([
-    "width", "height", "display", "flex-direction", "align-items", "justify-content",
-    "gap", "padding", "margin", "color", "background-color", "font-size",
-    "font-weight", "line-height", "border-radius",
+    "width", "height", "min-width", "max-width", "min-height", "max-height",
+    "display", "flex-direction", "flex-wrap", "flex-grow", "flex-shrink", "flex-basis",
+    "grid-template-columns", "order", "align-items", "align-self", "justify-content",
+    "gap", "translate", "padding", "padding-top", "padding-right", "padding-bottom", "padding-left",
+    "margin", "margin-top", "margin-right", "margin-bottom", "margin-left",
+    "color", "background-color", "font-size", "font-weight", "line-height",
+    "border-radius", "border-width", "border-color",
   ]);
   let count = 0;
   const visit = (node: any, depth: number): void => {
@@ -280,16 +285,26 @@ function validateComponentMarkup(markup: string): void {
       return;
     }
     if (node.type !== "RegularElement" || !allowedTags.has(node.name) || depth > 8 || ++count > 50) {
-      throw new Error("Component source supports only static div, p, span, and button markup (max 50 nodes)");
+      throw new Error("Component source supports static div, p, span, button, and image markup (max 50 nodes)");
     }
     for (const attribute of node.attributes) {
-      if (attribute.type !== "Attribute" || !["class", "style", "data-hardlyui-slot"].includes(attribute.name)) {
+      if (attribute.type !== "Attribute") {
+        throw new Error("Component source contains an unsupported or dynamic attribute");
+      }
+      const imageAttribute = node.name === "img" && ["src", "alt"].includes(attribute.name);
+      if (!imageAttribute && !["class", "style", "data-hardlyui-slot"].includes(attribute.name)) {
         throw new Error("Component source contains an unsupported or dynamic attribute");
       }
       if (!Array.isArray(attribute.value) || attribute.value.some((part: any) => part.type !== "Text")) {
         throw new Error("Component source attributes must be static text");
       }
       const value = attribute.value.map((part: any) => part.data).join("");
+      if (node.name === "img" && attribute.name === "src" && !safeComponentImageUrl(value)) {
+        throw new Error("Component image must use HTTPS or a local app asset path");
+      }
+      if (node.name === "img" && attribute.name === "alt" && value.length > 500) {
+        throw new Error("Component image alt text must be under 500 characters");
+      }
       if (attribute.name === "class" && value.split(/\s+/).filter(Boolean).some((name: string) => !/^[\w:/\[\].#%-]{1,128}$/.test(name))) {
         throw new Error("Component source contains an invalid class name");
       }
@@ -298,10 +313,13 @@ function validateComponentMarkup(markup: string): void {
       }
       if (attribute.name === "style") {
         const declarations = parseDeclarations(value);
-        if (declarations.size > 24 || [...declarations].some(([property, content]) =>
+        if (declarations.size > maxStyleDeclarations || [...declarations].some(([property, content]) =>
           !allowedStyleProperties.has(property) || content.length > 256 || /[{};<>]|url\s*\(|expression\s*\(/i.test(content),
         )) throw new Error("Component source contains an unsupported or unsafe style");
       }
+    }
+    if (node.name === "img" && !node.attributes.some((attribute: any) => attribute.type === "Attribute" && attribute.name === "src")) {
+      throw new Error("Component images need a supported source address");
     }
     for (const child of node.fragment.nodes) visit(child, depth + 1);
   };
@@ -309,6 +327,13 @@ function validateComponentMarkup(markup: string): void {
     throw new Error("Component source must have exactly one root element");
   }
   visit(fragment.nodes[0], 0);
+}
+
+function safeComponentImageUrl(value: string): boolean {
+  if (!value || value.length > 2_048 || /[\u0000-\u0020"'<>]/.test(value)) return false;
+  return value.startsWith("https://") || value.startsWith("asset://") || value.startsWith("tauri://")
+    || value.startsWith("http://localhost/") || value.startsWith("http://tauri.localhost/")
+    || (!value.startsWith("//") && !value.includes(":") && !value.split("/").includes(".."));
 }
 
 function isSafeMemberExpression(expression: any): boolean {

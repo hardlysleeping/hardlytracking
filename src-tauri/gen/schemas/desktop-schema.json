@@ -2481,10 +2481,10 @@
           "markdownDescription": "Default inspector read/export commands (open, close, getState, exportContext)\n#### This default permission set includes:\n\n- `allow-open`\n- `allow-close`\n- `allow-get-state`\n- `allow-export-context`\n- `allow-copy-context-bundle`\n- `allow-copy-screenshot-path`\n- `allow-open-screenshot-folder`"
         },
         {
-          "description": "Full visual editor plugin access\n#### This permission set includes:\n\n- `allow-open`\n- `allow-close`\n- `allow-get-state`\n- `allow-export-context`\n- `allow-enable`\n- `allow-disable`\n- `allow-toggle`\n- `allow-set-target-webview`\n- `allow-pin-target-webview`\n- `allow-unpin-target-webview`\n- `allow-revalidate`\n- `allow-clear-session`\n- `allow-capture`\n- `allow-save-capture-image`\n- `allow-read-capture-image`\n- `allow-copy-screenshot-image`\n- `allow-emit-state`\n- `allow-report-selection`\n- `allow-notify-navigation`\n- `allow-set-issue-text`\n- `allow-remove-element`\n- `allow-remove-capture`\n- `allow-set-primary-capture`\n- `allow-set-capture-included`\n- `allow-update-settings`\n- `allow-preview-style`\n- `allow-commit-edit`\n- `allow-undo-edit`\n- `allow-redo-edit`\n- `allow-copy-context-bundle`\n- `allow-copy-screenshot-path`\n- `allow-open-screenshot-folder`\n- `allow-hard-reload`\n- `allow-toggle-devtools`",
+          "description": "Full visual editor plugin access\n#### This permission set includes:\n\n- `allow-open`\n- `allow-close`\n- `allow-get-state`\n- `allow-export-context`\n- `allow-enable`\n- `allow-disable`\n- `allow-toggle`\n- `allow-set-target-webview`\n- `allow-pin-target-webview`\n- `allow-unpin-target-webview`\n- `allow-revalidate`\n- `allow-clear-session`\n- `allow-capture`\n- `allow-save-capture-image`\n- `allow-read-capture-image`\n- `allow-copy-screenshot-image`\n- `allow-emit-state`\n- `allow-report-selection`\n- `allow-notify-navigation`\n- `allow-set-issue-text`\n- `allow-remove-element`\n- `allow-remove-capture`\n- `allow-set-primary-capture`\n- `allow-set-capture-included`\n- `allow-update-settings`\n- `allow-preview-style`\n- `allow-commit-edit`\n- `allow-undo-edit`\n- `allow-redo-edit`\n- `allow-reset-edits`\n- `allow-get-component-library`\n- `allow-save-component-library`\n- `allow-save-version`\n- `allow-list-versions`\n- `allow-restore-version`\n- `allow-copy-context-bundle`\n- `allow-copy-screenshot-path`\n- `allow-open-screenshot-folder`\n- `allow-hard-reload`\n- `allow-toggle-devtools`",
           "type": "string",
           "const": "visual-editor:all",
-          "markdownDescription": "Full visual editor plugin access\n#### This permission set includes:\n\n- `allow-open`\n- `allow-close`\n- `allow-get-state`\n- `allow-export-context`\n- `allow-enable`\n- `allow-disable`\n- `allow-toggle`\n- `allow-set-target-webview`\n- `allow-pin-target-webview`\n- `allow-unpin-target-webview`\n- `allow-revalidate`\n- `allow-clear-session`\n- `allow-capture`\n- `allow-save-capture-image`\n- `allow-read-capture-image`\n- `allow-copy-screenshot-image`\n- `allow-emit-state`\n- `allow-report-selection`\n- `allow-notify-navigation`\n- `allow-set-issue-text`\n- `allow-remove-element`\n- `allow-remove-capture`\n- `allow-set-primary-capture`\n- `allow-set-capture-included`\n- `allow-update-settings`\n- `allow-preview-style`\n- `allow-commit-edit`\n- `allow-undo-edit`\n- `allow-redo-edit`\n- `allow-copy-context-bundle`\n- `allow-copy-screenshot-path`\n- `allow-open-screenshot-folder`\n- `allow-hard-reload`\n- `allow-toggle-devtools`"
+          "markdownDescription": "Full visual editor plugin access\n#### This permission set includes:\n\n- `allow-open`\n- `allow-close`\n- `allow-get-state`\n- `allow-export-context`\n- `allow-enable`\n- `allow-disable`\n- `allow-toggle`\n- `allow-set-target-webview`\n- `allow-pin-target-webview`\n- `allow-unpin-target-webview`\n- `allow-revalidate`\n- `allow-clear-session`\n- `allow-capture`\n- `allow-save-capture-image`\n- `allow-read-capture-image`\n- `allow-copy-screenshot-image`\n- `allow-emit-state`\n- `allow-report-selection`\n- `allow-notify-navigation`\n- `allow-set-issue-text`\n- `allow-remove-element`\n- `allow-remove-capture`\n- `allow-set-primary-capture`\n- `allow-set-capture-included`\n- `allow-update-settings`\n- `allow-preview-style`\n- `allow-commit-edit`\n- `allow-undo-edit`\n- `allow-redo-edit`\n- `allow-reset-edits`\n- `allow-get-component-library`\n- `allow-save-component-library`\n- `allow-save-version`\n- `allow-list-versions`\n- `allow-restore-version`\n- `allow-copy-context-bundle`\n- `allow-copy-screenshot-path`\n- `allow-open-screenshot-folder`\n- `allow-hard-reload`\n- `allow-toggle-devtools`"
         },
         {
           "description": "Screenshot capture command\n#### This permission set includes:\n\n- `allow-capture`\n- `allow-save-capture-image`\n- `allow-read-capture-image`",
@@ -2493,10 +2493,10 @@
           "markdownDescription": "Screenshot capture command\n#### This permission set includes:\n\n- `allow-capture`\n- `allow-save-capture-image`\n- `allow-read-capture-image`"
         },
         {
-          "description": "Development-only HardlyUI visual editing and transaction history\n#### This permission set includes:\n\n- `allow-preview-style`\n- `allow-commit-edit`\n- `allow-undo-edit`\n- `allow-redo-edit`",
+          "description": "Development-only HardlyUI editing, transaction history, and reset\n#### This permission set includes:\n\n- `allow-preview-style`\n- `allow-commit-edit`\n- `allow-undo-edit`\n- `allow-redo-edit`\n- `allow-reset-edits`\n- `allow-get-component-library`\n- `allow-save-component-library`\n- `allow-save-version`\n- `allow-list-versions`\n- `allow-restore-version`",
           "type": "string",
           "const": "visual-editor:editing",
-          "markdownDescription": "Development-only HardlyUI visual editing and transaction history\n#### This permission set includes:\n\n- `allow-preview-style`\n- `allow-commit-edit`\n- `allow-undo-edit`\n- `allow-redo-edit`"
+          "markdownDescription": "Development-only HardlyUI editing, transaction history, and reset\n#### This permission set includes:\n\n- `allow-preview-style`\n- `allow-commit-edit`\n- `allow-undo-edit`\n- `allow-redo-edit`\n- `allow-reset-edits`\n- `allow-get-component-library`\n- `allow-save-component-library`\n- `allow-save-version`\n- `allow-list-versions`\n- `allow-restore-version`"
         },
         {
           "description": "Selection and session control commands\n#### This permission set includes:\n\n- `allow-enable`\n- `allow-disable`\n- `allow-toggle`\n- `allow-set-target-webview`\n- `allow-pin-target-webview`\n- `allow-unpin-target-webview`\n- `allow-revalidate`\n- `allow-clear-session`\n- `allow-hard-reload`\n- `allow-report-selection`\n- `allow-notify-navigation`\n- `allow-set-issue-text`\n- `allow-remove-element`\n- `allow-remove-capture`\n- `allow-set-primary-capture`\n- `allow-set-capture-included`\n- `allow-update-settings`",
@@ -2571,6 +2571,12 @@
           "markdownDescription": "Enables the export_context command without any pre-configured scope."
         },
         {
+          "description": "Enables the get_component_library command without any pre-configured scope.",
+          "type": "string",
+          "const": "visual-editor:allow-get-component-library",
+          "markdownDescription": "Enables the get_component_library command without any pre-configured scope."
+        },
+        {
           "description": "Enables the get_state command without any pre-configured scope.",
           "type": "string",
           "const": "visual-editor:allow-get-state",
@@ -2581,6 +2587,12 @@
           "type": "string",
           "const": "visual-editor:allow-hard-reload",
           "markdownDescription": "Enables the hard_reload command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the list_versions command without any pre-configured scope.",
+          "type": "string",
+          "const": "visual-editor:allow-list-versions",
+          "markdownDescription": "Enables the list_versions command without any pre-configured scope."
         },
         {
           "description": "Enables the notify_navigation command without any pre-configured scope.",
@@ -2643,6 +2655,18 @@
           "markdownDescription": "Enables the report_selection command without any pre-configured scope."
         },
         {
+          "description": "Enables the reset_edits command without any pre-configured scope.",
+          "type": "string",
+          "const": "visual-editor:allow-reset-edits",
+          "markdownDescription": "Enables the reset_edits command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the restore_version command without any pre-configured scope.",
+          "type": "string",
+          "const": "visual-editor:allow-restore-version",
+          "markdownDescription": "Enables the restore_version command without any pre-configured scope."
+        },
+        {
           "description": "Enables the revalidate command without any pre-configured scope.",
           "type": "string",
           "const": "visual-editor:allow-revalidate",
@@ -2653,6 +2677,24 @@
           "type": "string",
           "const": "visual-editor:allow-save-capture-image",
           "markdownDescription": "Enables the save_capture_image command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the save_component_library command without any pre-configured scope.",
+          "type": "string",
+          "const": "visual-editor:allow-save-component-library",
+          "markdownDescription": "Enables the save_component_library command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the save_version command without any pre-configured scope.",
+          "type": "string",
+          "const": "visual-editor:allow-save-version",
+          "markdownDescription": "Enables the save_version command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the select_element command without any pre-configured scope.",
+          "type": "string",
+          "const": "visual-editor:allow-select-element",
+          "markdownDescription": "Enables the select_element command without any pre-configured scope."
         },
         {
           "description": "Enables the set_capture_included command without any pre-configured scope.",
@@ -2775,6 +2817,12 @@
           "markdownDescription": "Denies the export_context command without any pre-configured scope."
         },
         {
+          "description": "Denies the get_component_library command without any pre-configured scope.",
+          "type": "string",
+          "const": "visual-editor:deny-get-component-library",
+          "markdownDescription": "Denies the get_component_library command without any pre-configured scope."
+        },
+        {
           "description": "Denies the get_state command without any pre-configured scope.",
           "type": "string",
           "const": "visual-editor:deny-get-state",
@@ -2785,6 +2833,12 @@
           "type": "string",
           "const": "visual-editor:deny-hard-reload",
           "markdownDescription": "Denies the hard_reload command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the list_versions command without any pre-configured scope.",
+          "type": "string",
+          "const": "visual-editor:deny-list-versions",
+          "markdownDescription": "Denies the list_versions command without any pre-configured scope."
         },
         {
           "description": "Denies the notify_navigation command without any pre-configured scope.",
@@ -2847,6 +2901,18 @@
           "markdownDescription": "Denies the report_selection command without any pre-configured scope."
         },
         {
+          "description": "Denies the reset_edits command without any pre-configured scope.",
+          "type": "string",
+          "const": "visual-editor:deny-reset-edits",
+          "markdownDescription": "Denies the reset_edits command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the restore_version command without any pre-configured scope.",
+          "type": "string",
+          "const": "visual-editor:deny-restore-version",
+          "markdownDescription": "Denies the restore_version command without any pre-configured scope."
+        },
+        {
           "description": "Denies the revalidate command without any pre-configured scope.",
           "type": "string",
           "const": "visual-editor:deny-revalidate",
@@ -2857,6 +2923,24 @@
           "type": "string",
           "const": "visual-editor:deny-save-capture-image",
           "markdownDescription": "Denies the save_capture_image command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the save_component_library command without any pre-configured scope.",
+          "type": "string",
+          "const": "visual-editor:deny-save-component-library",
+          "markdownDescription": "Denies the save_component_library command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the save_version command without any pre-configured scope.",
+          "type": "string",
+          "const": "visual-editor:deny-save-version",
+          "markdownDescription": "Denies the save_version command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the select_element command without any pre-configured scope.",
+          "type": "string",
+          "const": "visual-editor:deny-select-element",
+          "markdownDescription": "Denies the select_element command without any pre-configured scope."
         },
         {
           "description": "Denies the set_capture_included command without any pre-configured scope.",
