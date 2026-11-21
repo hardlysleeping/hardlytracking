@@ -94,8 +94,13 @@ export function portableExtensionId(packageId: string): string {
 }
 
 /** Start a package and ask it what it exposes. The caller owns the runtime. */
-export async function startPortable(manifest: Pick<PortableManifest, "id" | "kind">, source: string): Promise<{ runtime: PortableRuntime; sources: Source[] }> {
-  const runtime = await openPortableWorker({ packageId: manifest.id, source });
+export async function startPortable(
+  manifest: Pick<PortableManifest, "id" | "kind">,
+  source: string,
+  /** What the package cannot fetch for itself — see `portableConfig`. */
+  config?: Record<string, unknown>,
+): Promise<{ runtime: PortableRuntime; sources: Source[] }> {
+  const runtime = await openPortableWorker({ packageId: manifest.id, source, ...(config === undefined ? {} : { config }) });
   try {
     const sources = await runtime.call<Source[]>("sources", []);
     if (!Array.isArray(sources)) throw new Error(`${manifest.id} answered a source list that is not an array`);
