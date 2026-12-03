@@ -212,7 +212,19 @@ export function createPortableProvider(options: PortableProviderOptions): Source
     provider.readState = async (seriesId): Promise<RemoteRead[]> => {
       const raw = await runtime.call<unknown[]>("readState", [native(seriesId)]);
       if (!Array.isArray(raw)) throw new Error(`${packageId} answered a read-state list that is not an array`);
-      return raw as RemoteRead[];
+      // Read state is the one answer that names *other* rows than the one asked for, so its chapter id
+      // is namespaced here like every other id the UI holds. A package that answered a bare
+      // `server1:ch:9` and had it stored verbatim would write marks against rows nothing can open.
+      return raw.map((item) => {
+        if (!isRecord(item)) throw new Error(`${packageId} answered a read-state row that is not an object`);
+        const state: RemoteRead = {
+          chapterId: joinId(kind, required(item, "chapterId", "read state", packageId)),
+          read: item.read === true,
+        };
+        if (typeof item.page === "number" && Number.isFinite(item.page) && item.page > 0) state.page = item.page;
+        if (typeof item.at === "number" && Number.isFinite(item.at)) state.at = item.at;
+        return state;
+      });
     };
   }
   if (options.owns !== undefined) provider.owns = options.owns;

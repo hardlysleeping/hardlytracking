@@ -50,6 +50,13 @@ export interface PortableFetchResult {
 export interface PortableApi {
   packageId: string;
   version: string;
+  /**
+   * Whatever the host handed this package at load, e.g. its Komga servers.
+   *
+   * Read-only and copy-on-read shaped like settings: a package cannot write back, because the
+   * settings screen is the one place a credential is edited.
+   */
+  config: Readonly<Record<string, unknown>>;
   /** Every request leaves the worker: the host owns cookies, tokens and transport. */
   fetch: (request: { url: string; method?: string; headers?: Record<string, string>; body?: string; bodyBase64?: boolean }) => Promise<PortableFetchResult>;
 }
@@ -77,6 +84,7 @@ export function createWorkerCore(options: WorkerCoreOptions): WorkerCore {
   let provider: Record<string, unknown> | null = null;
   let packageId = "";
   let version = "0";
+  let config: Readonly<Record<string, unknown>> = Object.freeze({});
   /** Fetch calls waiting for the host, keyed by the id we minted for them. */
   const pending = new Map<number, { resolve: (answer: PortableFetchResult) => void; reject: (error: Error) => void }>();
   let nextFetchId = 1;
@@ -87,6 +95,9 @@ export function createWorkerCore(options: WorkerCoreOptions): WorkerCore {
     },
     get version() {
       return version;
+    },
+    get config() {
+      return config;
     },
     fetch: (request) =>
       new Promise((resolve, reject) => {
@@ -100,9 +111,10 @@ export function createWorkerCore(options: WorkerCoreOptions): WorkerCore {
     return METHODS.filter((method) => typeof value[method] === "function");
   }
 
-  async function load(source: string, id: string, declaredVersion: string): Promise<void> {
+  async function load(source: string, id: string, declaredVersion: string, handed: Record<string, unknown> = {}): Promise<void> {
     packageId = id;
     version = declaredVersion;
+    config = Object.freeze({ ...handed });
     try {
       // Running the package *is* the feature; it runs here, inside a worker with no DOM, no plugins
       // and no network of its own, and only after the repository's manifest checks passed. The module
@@ -171,7 +183,7 @@ export function createWorkerCore(options: WorkerCoreOptions): WorkerCore {
     handle(message) {
       switch (message.type) {
         case "load":
-          void load(message.source, message.packageId, "0");
+          void load(message.source, message.packageId, "0", message.config ?? {});
           return;
         case "call":
           void call(message.id, message.method, message.args);

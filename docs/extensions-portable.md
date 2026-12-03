@@ -3,9 +3,12 @@
 Internet Archive, Komga and Suwayomi are becoming ordinary extensions: installed from one pinned
 repository, versioned, updatable without a new IPA. This document is the contract for that layer.
 
-Status: **the host is built and tested; the three ports are not.** Until a package exists, the native
-providers in `src/api/{archive,komga,suwayomi}.ts` remain the sources — they are removed only after
-their ports pass the parity harness (see `~/.hermes/plans/2026-11-08_141757-hardlytracking-portable-extensions.md`).
+Status: **the host is built and tested, and the first port exists in the tree but is not published.**
+`extensions/komga/provider.js` is a complete Komga package with a parity harness
+(`tests/unit/komga-portable-parity.test.mjs`) that diffs it against `src/api/komga.ts` on one fixture;
+the repository that would serve it (`hardlysleeping/hardlytracking-extensions`, branch `repo`) does
+not exist yet. The native providers in `src/api/{archive,komga,suwayomi}.ts` remain the sources — one
+is displaced by an installed package of its kind, and removed only after its port has shipped.
 
 ## What a package is
 
@@ -31,15 +34,25 @@ chips its page draws and their order; `trending(sourceId, page, api)` is optiona
 the package defines it. With no declaration a source keeps the host default, Popular then Latest —
 which is all any source here shipped before Trending existed.
 
-`api` is the last argument: `{ packageId, version, fetch }`. `api.fetch({url, method, headers, body})`
+`api` is the last argument: `{ packageId, version, config, fetch }`. `api.fetch({url, method, headers, body})`
 is the **only** way out — the host performs the request, applies cookies and tokens, and returns
 `{status, ok, headers, text(), json(), bytes()}`. There is no `window`, no `document`, no plugin
 access, no storage and no network inside the worker.
 
+`api.config` is the host's answer to "where is my server and who am I there", handed over on `load`
+and built from the app's own settings (`src/lib/extensions/portable-config.ts`), never from the
+manifest: a login in a manifest is a credential in a file the repository serves, and it would give
+the app two places to edit one server. For a `komga` package it is
+`{ servers: [{ id, label, baseUrl, username, password, libraryId? }], proxied, origin }` — only
+enabled entries with a login, and `proxied`/`origin` so the package builds the same
+`/api/komga/<base>/…` hop the native provider does in a browser. Other kinds get `{}`.
+
 ## Ids are the contract
 
 A package works in its own native ids. The provider namespaces what comes back and strips what goes
-down, so `komga:server1:series1` never becomes `komga:s1` because a port felt like it. Library rows,
+down, so `komga:server1:series1` never becomes `komga:s1` because a port felt like it. That includes
+`readState`, whose chapter ids name rows other than the one asked for: the provider namespaces them
+too, or a mirror would write marks against strings nothing can open. Library rows,
 read marks, page positions, downloads and sync documents are all keyed by those strings; the parity
 harness diffs the native provider's output against the portable one on the same fixture.
 
@@ -99,7 +112,10 @@ loader anywhere needs a boundary review before it lands.
 
 ## Verified so far
 
-- 1205 unit tests pass, `tsc --noEmit` clean.
+- The Komga parity harness (`tests/unit/komga-portable-parity.test.mjs`): one recorded fixture, native
+  provider vs portable package — identical `sources` (aggregate first, then per library), series,
+  chapters, pages, covers/headers and read state, the same requests in the same order, the same
+  `setRead` body and method. 1 520 unit tests pass, `tsc --noEmit` clean.
 - `vite build` emits `dist/assets/provider-worker-<hash>.js` as its own chunk, and the bundled app
   creates it with `new Worker(new URL("/assets/provider-worker-…js", import.meta.url))`.
 - **Unverified:** that URL resolving inside the iOS bundle under `capacitor://localhost`, and a real

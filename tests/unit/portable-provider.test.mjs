@@ -109,7 +109,9 @@ test("a package that declares filters and read state gets both", async () => {
     ["sources", "filters", "readState"],
   );
   assert.deepEqual(await p.filters("komga:lib:1"), [{ kind: "header", name: "Sort" }]);
-  assert.deepEqual(await p.readState("komga:server1:series1"), [{ chapterId: "book1", read: true, page: 4 }]);
+  // Read state names other rows than the one asked for, so its chapter id is namespaced like every
+  // other id the UI holds — a bare `book1` would store a mark against a row nothing can open.
+  assert.deepEqual(await p.readState("komga:server1:series1"), [{ chapterId: "komga:book1", read: true, page: 4 }]);
 });
 
 test("a malformed payload fails by name instead of rendering a broken row", async () => {
