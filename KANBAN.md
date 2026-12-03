@@ -102,7 +102,7 @@ each with `--workspace dir:<worktree>`.
 
 | Backlog | Work | Can start now? |
 |---|---|---|
-| 27–30 | Neutral repo index + Aidoku/Suwatte/Paperback list parsers, one Extensions list | **yes** — pure parsers, fixtures from the live lists, no device, no credentials |
+| 30 | One Extensions list across all four kinds (the parsers it needs are done: Mihon, Aidoku, Suwatte, Paperback) | **yes** — pure view work over `readRepoIndex`, no device, no credentials |
 | 31–33 | `.tachibk` reader/writer + Aidoku/Suwatte/Paperback backup readers + one import door | **yes for the readers**; the `.tachibk` writer needs one real Mihon backup as a fixture |
 | 34–37 | Hosts: Aidoku WASM spike first, then the provider; Suwatte/Paperback JS in a Worker; host registry | yes — B1 is a timeboxed measurement on this box, no iPhone needed |
 | 38 | Webnovels: text chapters, text reader mode, per-ecosystem text mapping | yes, after C1's model change |
@@ -110,6 +110,8 @@ each with `--workspace dir:<worktree>`.
 
 Phase A (27–33) is the only part that may run beside the T13 gate, because it is credential-free and
 needs no device. Everything else keeps the "nothing starts while a hard gate fails" rule.
+
+Landed 2026-12-03 (`9c885df`): Suwatte list parser. The live catalogVersion 2 `sources.json` is read (`src/lib/repos/suwatte.ts`, fixture 145 sources), detection decides Suwatte by `path`/`environment` — before that check a live Suwatte list was read as a Paperback repository — and the pre-2 `runners` list is still refused by name. Not wired to install: a `.stt` needs the Suwatte JS host (row 36).
 
 T24 is on the board as `t_2ae97e10`, completed with the same evidence as this file. `src/api/**` and
 `src-tauri/**` were never touched by it, so it did not collide with T12/T17.
