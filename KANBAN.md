@@ -85,7 +85,9 @@ Plan: `~/.hermes/plans/2026-11-03_024548-hardlytracking-reader-usability.md`. WI
 
 | Card | Plan | Work | Gate |
 |---|---|---|---|
-| — | — | Nothing waiting that can be built here: T13 needs his iPhone (the runtime is device-only, no simulator), T26–T28 need his own tracker logins, T29 is deprioritised by his call, T6 waits on the native path. T30's engine is done — what it lacks is an adapter to push through and a button to press | — |
+| — | — | Nothing waiting that can be built here: T13 needs his iPhone (the runtime is device-only, no simulator), T27–T28 need his own tracker logins (T26 Kitsu is done, on master since cb42745), T29 is deprioritised by his call, T6 waits on the native path. T30's engine is done — what it lacks is an adapter to push through and a button to press | — |
+
+Landed 2026-12-03: `ext/komga-package` was gated and merged (`cb42745`, pushed to origin/master) — Komga ships as a portable JS package and displaces the native provider when it is installed. Parity suite `tests/unit/komga-portable-parity.test.mjs`; nothing in it needs his iPhone or his logins to run.
 
 ## More ecosystems — planned, not dispatched
 
