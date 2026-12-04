@@ -1,0 +1,50 @@
+{
+  "source": "ar.aasq-v2.aix",
+  "wasmBytes": 190695,
+  "imports": {
+    "std": [
+      "destroy",
+      "parse_date",
+      "current_date",
+      "buffer_len",
+      "read_buffer"
+    ],
+    "env": [
+      "print",
+      "send_partial_result",
+      "abort"
+    ],
+    "html": [
+      "select_first",
+      "parse_fragment",
+      "select",
+      "size",
+      "set_text",
+      "attr",
+      "html",
+      "text",
+      "base_uri",
+      "own_text",
+      "get"
+    ],
+    "net": [
+      "set_header",
+      "set_body",
+      "init",
+      "send",
+      "html",
+      "set_url"
+    ]
+  },
+  "exports": [
+    "memory",
+    "free_result",
+    "get_image_request",
+    "get_manga_update",
+    "get_page_list",
+    "get_search_manga_list",
+    "handle_deep_link",
+    "handle_key_migration",
+    "start"
+  ]
+}
