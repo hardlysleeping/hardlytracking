@@ -276,7 +276,10 @@ test("extension-supplied text is never evaluated as script", () => {
  */
 test("downloaded provider code runs as a module, in one place, inside the worker", () => {
   const moduleLoaders = walk("src").filter((path) => /data:text\/javascript/.test(read(path)));
-  assert.deepEqual(moduleLoaders, ["src/lib/extensions/worker/core.ts"], "a second place that turns text into runnable code needs a boundary review");
+  // One door, and it was reviewed for a second caller: a Suwatte runner (`.stt`) is also text from a
+  // repository, so the loader moved out of the portable core into its own file, and both kinds of
+  // package go through it. Still one place, still inside the worker, still no eval.
+  assert.deepEqual(moduleLoaders, ["src/lib/extensions/worker/module-loader.ts"], "a second place that turns text into runnable code needs a boundary review");
 
   // The bootstrap is a Worker and nothing else: no window, no document, no shell access.
   const bootstrap = read("src/lib/extensions/worker/provider-worker.ts");

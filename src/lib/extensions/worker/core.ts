@@ -20,6 +20,7 @@
  * which is the same door every other script the platform loads comes through, and it keeps the code
  * inside the worker where the boundary is.
  */
+import { importModule } from "./module-loader";
 import type { HostToWorker, PortableError, PortableFetchAnswer, PortableMethod, WorkerToHost } from "./protocol";
 
 /** The methods a package may implement; `sources` is required, the rest are found by inspection. */
@@ -117,10 +118,10 @@ export function createWorkerCore(options: WorkerCoreOptions): WorkerCore {
     config = Object.freeze({ ...handed });
     try {
       // Running the package *is* the feature; it runs here, inside a worker with no DOM, no plugins
-      // and no network of its own, and only after the repository's manifest checks passed. The module
-      // is addressed as a data URL so there is no object URL to leak and no string-to-code call.
-      const url = `data:text/javascript;base64,${btoa(unescape(encodeURIComponent(source)))}`;
-      const module = (await import(/* @vite-ignore */ url)) as { default?: unknown };
+      // and no network of its own, and only after the repository's manifest checks passed. The text
+      // becomes a module through the one door for that (`module-loader.ts`): no string-to-code call,
+      // and each load gets its own module.
+      const module = (await importModule(source)) as { default?: unknown };
       const value = module.default ?? module;
       if (value === null || typeof value !== "object") {
         throw new Error("provider.js must default-export an object of methods");
