@@ -10,7 +10,11 @@ mod save;
 use tauri::Manager;
 
 pub fn run() {
-    tauri::Builder::default()
+    let builder = tauri::Builder::default();
+    #[cfg(feature = "hardlyui")]
+    let builder = builder.plugin(tauri_plugin_visual_editor::init());
+
+    builder
         // The extension host is not ours to add CORS headers to, so loopback calls go through Rust.
         .plugin(tauri_plugin_http::init())
         .plugin(tauri_plugin_sql::Builder::default().build())

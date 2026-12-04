@@ -1,0 +1,17 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "app": {
+    "security": {
+      "capabilities": ["default", "hardlyui-dev"]
+    }
+  },
+  "plugins": {
+    "visualEditor": {
+      "enabled": true,
+      "allow": true,
+      "allowInProduction": false,
+      "overlayMode": "embedded",
+      "projectRoot": ".."
+    }
+  }
+}
