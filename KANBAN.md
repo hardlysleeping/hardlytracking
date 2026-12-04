@@ -102,7 +102,7 @@ each with `--workspace dir:<worktree>`.
 
 | Backlog | Work | Can start now? |
 |---|---|---|
-| 30 | One Extensions list across all four kinds (the parsers it needs are done: Mihon, Aidoku, Suwatte, Paperback) | **yes** — pure view work over `readRepoIndex`, no device, no credentials |
+| — | Nothing waiting that can be built here in phase A: rows 27–30 all landed; what remains in the multi-ecosystem work is the three hosts (34, 36) and the novel sources (38–40) | — |
 | 31–33 | `.tachibk` reader/writer + Aidoku/Suwatte/Paperback backup readers + one import door | **yes for the readers**; the `.tachibk` writer needs one real Mihon backup as a fixture |
 | 34–37 | Hosts: Aidoku WASM spike first, then the provider; Suwatte/Paperback JS in a Worker; host registry | yes — B1 is a timeboxed measurement on this box, no iPhone needed |
 | 38 | Webnovels: text chapters, text reader mode, per-ecosystem text mapping | yes, after C1's model change |
@@ -110,6 +110,8 @@ each with `--workspace dir:<worktree>`.
 
 Phase A (27–33) is the only part that may run beside the T13 gate, because it is credential-free and
 needs no device. Everything else keeps the "nothing starts while a hard gate fails" rule.
+
+Landed 2026-12-03 (`1db24a2`): the Extensions screen reads all four ecosystems through one field. Aidoku/Suwatte/Paperback rows are projected into the existing list; `installRoute()` draws a badge naming the host that does not exist yet instead of an Install button, and `installEntry` refuses the same case. Proven live against `ld3z.github.io/suwatte-sources`: 145 packages read, rows drawn with zero Install buttons, official Mihon repository unchanged.
 
 Landed 2026-12-03 (`9c885df`): Suwatte list parser. The live catalogVersion 2 `sources.json` is read (`src/lib/repos/suwatte.ts`, fixture 145 sources), detection decides Suwatte by `path`/`environment` — before that check a live Suwatte list was read as a Paperback repository — and the pre-2 `runners` list is still refused by name. Not wired to install: a `.stt` needs the Suwatte JS host (row 36).
 
