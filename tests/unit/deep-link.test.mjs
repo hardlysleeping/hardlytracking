@@ -33,16 +33,20 @@ test("a protobuf index link tries its JSON siblings before giving up", () => {
   ]);
 });
 
-test("a JSON index URL is taken at its word, a root gets both names", () => {
+test("a JSON index URL is taken at its word, a root gets every ecosystem's name", () => {
   // `index.min.json` is the exception: live repositories publish it as an "outdated app" stub, so
   // the sibling that actually lists the extensions is tried first.
   assert.deepEqual(candidateIndexUrls("https://example.test/repo/index.min.json"), [
     "https://example.test/repo/index.json",
     "https://example.test/repo/index.min.json",
   ]);
+  // A root carries no ecosystem, and each of the four publishes under a different name: Suwatte's
+  // `sources.json` and Paperback's `versioning.json` follow the two Mihon/Aidoku names.
   assert.deepEqual(candidateIndexUrls("https://example.test/repo/"), [
     "https://example.test/repo/index.json",
     "https://example.test/repo/index.min.json",
+    "https://example.test/repo/sources.json",
+    "https://example.test/repo/versioning.json",
   ]);
   assert.deepEqual(candidateIndexUrls(""), []);
 });

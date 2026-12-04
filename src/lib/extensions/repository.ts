@@ -2,7 +2,12 @@
  * Extension repositories — the way extensions are actually installed.
  *
  * Nobody downloads an APK by hand. A repository is one URL that answers with an index of
- * extensions, and the app installs from it: index → the APK you asked for → the host.
+ * extensions, and the app installs from it: index → the package you asked for → the host.
+ *
+ * The index may come from any of four ecosystems (Mihon/Keiyoushi, Aidoku, Suwatte, Paperback, plus
+ * this app's own portable format). Each is read by its own parser and projected into the same row,
+ * so one list carries all of them; what a row can actually run is `installRoute()`'s answer, not a
+ * guess made here.
  *
  * Two things this module refuses to do, because both would be silent data loss:
  *
@@ -18,7 +23,9 @@
  */
 import { parseIndex, type ExtensionEntry, type ExtensionIndex } from "./index";
 import { portableIndex } from "./portable";
-import { detectRepoIndex } from "../repos/index";
+import { neutralEntries } from "./neutral";
+import { detectRepoIndex, type RepoKind } from "../repos/index";
+import { parseRepoIndex } from "../repos/parse";
 import { apiUrl, hasLocalServer, withToken } from "../host";
 import { RUNTIME_DEADLINE_MS, deadlined } from "../deadline";
 
@@ -28,6 +35,12 @@ export interface Repository {
   /** The index URL that actually answered. */
   indexUrl: string;
   name: string;
+  /**
+   * The ecosystem the index turned out to be, decided by its shape rather than its filename. The
+   * rows carry the same answer per entry; this is what the confirmation panel names. Optional
+   * because a `Repository` rebuilt from cache (the package page) has the rows and not this.
+   */
+  kind?: RepoKind;
   extensions: ExtensionEntry[];
 }
 
@@ -128,9 +141,11 @@ export function candidateIndexUrls(input: string): string[] {
     return [`${base}/index.json`, `${base}/index.min.json`, url];
   }
   // A repository root. `index.json` is the v2 name the live indexes use; the legacy name is the
-  // fallback. `index.pb` is deliberately not tried here: we cannot read it, so offering it would
-  // only turn a working repository into a parse error.
-  return [`${url}/index.json`, `${url}/index.min.json`];
+  // fallback. The other two are the names the other ecosystems publish at their root —
+  // Suwatte's `sources.json` and Paperback's `versioning.json` — so one field accepts a repository
+  // from any of the four without asking which kind it is. `index.pb` is deliberately not tried: we
+  // cannot read it, so offering it would only turn a working repository into a parse error.
+  return [`${url}/index.json`, `${url}/index.min.json`, `${url}/sources.json`, `${url}/versioning.json`];
 }
 
 export interface LoadOptions {
@@ -192,8 +207,18 @@ export async function loadRepository(input: string, options: LoadOptions = {}): 
 
     // A portable index is seeded by this app's own publisher: its rows have no APK, and `parseIndex`
     // drops every one of them. Reading it by its shape is what makes the pinned repository work.
-    const index: ExtensionIndex =
-      detectRepoIndex(raw) === "portable" ? portableIndex(raw, indexUrl) : parseIndex(raw, indexUrl);
+    // Any other ecosystem is read by the parser that knows its shape and then projected into the
+    // same row type the screen already draws, so one list carries all four.
+    const kind = detectRepoIndex(raw);
+    let index: ExtensionIndex;
+    if (kind === "portable") {
+      index = portableIndex(raw, indexUrl);
+    } else if (kind === "mihon" || kind === null) {
+      index = parseIndex(raw, indexUrl);
+    } else {
+      const parsed = parseRepoIndex(kind, raw, indexUrl);
+      index = { name: parsed.name, extensions: neutralEntries(parsed) };
+    }
     if (index.extensions.length === 0) {
       // An empty index is a valid answer, but not a useful repository; say so rather than
       // registering a repository with nothing in it.
@@ -204,6 +229,7 @@ export async function loadRepository(input: string, options: LoadOptions = {}): 
       url: parseInstallLink(input),
       indexUrl,
       name: index.name === "" ? hostOf(indexUrl) : index.name,
+      kind: kind ?? "mihon",
       extensions: index.extensions,
     };
   }

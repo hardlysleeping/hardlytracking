@@ -16,18 +16,20 @@ import { THIRD_PARTY_NOTICE } from "./disclosure";
 export { THIRD_PARTY_NOTICE };
 
 /** Which ecosystem's packages an index carries, as far as its filename can honestly say. */
-export type Ecosystem = "mihon" | "paperback" | "portable" | "unknown";
+export type Ecosystem = "mihon" | "aidoku" | "suwatte" | "paperback" | "portable" | "unknown";
 
 /**
  * The ecosystem an index belongs to, from its own URL.
  *
- * Deliberately conservative: `index.min.json` is published by both Mihon and Aidoku, so the answer
- * is the one this build can actually read (Mihon's APK index), and anything else says `unknown`
- * rather than guessing at a format the app would then fail to parse.
+ * Deliberately conservative: `index.min.json` is published by both Mihon and Aidoku, so a name alone
+ * cannot settle it — which is why `repositoryEcosystem` asks the rows first and only falls back to
+ * this. Anything unrecognised says `unknown` rather than guessing at a format the app would then
+ * fail to parse.
  */
 export function ecosystemOf(indexUrl: string): Ecosystem {
   const path = pathOf(indexUrl).toLowerCase();
   if (path.endsWith("versioning.json")) return "paperback";
+  if (path.endsWith("sources.json")) return "suwatte";
   if (path.endsWith("index.pb") || path.endsWith("index.min.json") || path.endsWith("index.json")) return "mihon";
   return "unknown";
 }
@@ -36,18 +38,25 @@ export function ecosystemOf(indexUrl: string): Ecosystem {
  * The ecosystem a repository carries, when its own rows can say so.
  *
  * A filename cannot: this app's portable indexes are published as `index.json`, which every name
- * test calls Mihon. So the rows decide first — a listing whose packages carry a portable manifest is
- * a JavaScript repository whatever the file is called, and calling it "APK extensions" would
- * misdescribe what is about to be installed.
+ * test calls Mihon, and Aidoku's list shares `index.min.json` with Mihon's. So the rows decide
+ * first — a listing whose packages carry a portable manifest is a JavaScript repository whatever
+ * the file is called, and one that was parsed as Suwatte says so on every row.
  */
-export function repositoryEcosystem(repository: Pick<Repository, "indexUrl" | "extensions">): Ecosystem {
+export function repositoryEcosystem(repository: Pick<Repository, "indexUrl" | "extensions"> & { kind?: string }): Ecosystem {
   if (repository.extensions.some((entry) => entry.portable !== undefined)) return "portable";
+  const fromRows = repository.extensions[0]?.ecosystem;
+  if (fromRows !== undefined) return fromRows;
+  if (repository.kind === "aidoku" || repository.kind === "suwatte" || repository.kind === "paperback") {
+    return repository.kind;
+  }
   return ecosystemOf(repository.indexUrl);
 }
 
 /** How the panel names it, in words rather than in a slug. */
 export function ecosystemLabel(ecosystem: Ecosystem): string {
   if (ecosystem === "mihon") return "Mihon / Keiyoushi · APK extensions";
+  if (ecosystem === "aidoku") return "Aidoku · WASM sources";
+  if (ecosystem === "suwatte") return "Suwatte · JavaScript runners";
   if (ecosystem === "paperback") return "Paperback · JavaScript sources";
   if (ecosystem === "portable") return "Portable · JavaScript sources";
   return "Extension repository";

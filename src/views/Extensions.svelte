@@ -9,6 +9,7 @@
    */
   import { library } from "../state/library.svelte";
   import { planUpdates, updateState, type ExtensionEntry } from "../lib/extensions/index";
+  import { installRoute } from "../lib/extensions/neutral";
   import { RepositoryError, isMissingIndex, loadRepository, type Repository } from "../lib/extensions/repository";
   import { OFFICIAL_REPO_URL } from "../lib/extensions/pinned-repo";
   import { packagesLabel, proposalOf, type RepoProposal } from "../lib/extensions/proposal";
@@ -1017,6 +1018,7 @@ import { probeWebdav } from "../api/webdav";
         <ul class="rows">
           {#each shown as entry (entry.pkg)}
             {@const state = stateOf(entry)}
+            {@const route = installRoute(entry)}
             <li class="card">
               <div class="info">
                 <!-- The list is the index; the package page is the record — what it is, before the
@@ -1033,6 +1035,12 @@ import { probeWebdav } from "../api/webdav";
                 <span class="pkg">{entry.pkg}</span>
               </div>
               <div class="rowacts">
+                {#if route.host === null}
+                  <!-- Readable, and honestly not runnable: this ecosystem's packages need a host
+                       this build does not have. No Install button, because there is nothing that
+                       could install it — the reason is the row's whole answer. -->
+                  <span class="badge hostless" title={route.missing}>{route.label ?? "No host"} · reads, cannot run yet</span>
+                {:else}
                 <button
                   class="btn"
                   class:primary={state === "new" || state === "update"}
@@ -1052,6 +1060,7 @@ import { probeWebdav } from "../api/webdav";
                   >
                     {installingOnHost === entry.pkg ? "Sending…" : "On PC"}
                   </button>
+                {/if}
                 {/if}
               </div>
             </li>
@@ -1554,13 +1563,31 @@ import { probeWebdav } from "../api/webdav";
     outline-offset: 2px;
   }
 
-  .badge.off {
+  .badge {
     justify-self: start;
     font-size: var(--t-xs);
     color: var(--text-3);
     border: 1px solid var(--line);
     border-radius: 999px;
     padding: 1px 8px;
+  }
+
+  .hostless {
+    justify-self: end;
+    max-width: 22ch;
+    text-align: right;
+    line-height: 1.35;
+    font-size: var(--t-xs);
+    color: var(--text-3);
+    border: 1px solid var(--line);
+    border-radius: var(--r2);
+    padding: var(--s1) var(--s2);
+  }
+
+  .badge.off {
+    justify-self: start;
+    font-size: var(--t-xs);
+    color: var(--text-3);
   }
 
   .chip.link {

@@ -10,6 +10,7 @@ import { providerFor, type DalvikHost } from "../api/registry";
 import { packageIdFromApkName, type InstalledExtension } from "../api/dalvik";
 import { installOnHtServer, setHtServerExtensionEnabled, uninstallOnHtServer } from "../api/htserver";
 import { downloadApk, loadRepository, type Repository } from "../lib/extensions/repository";
+import { installRoute } from "../lib/extensions/neutral";
 import { isPinnedRepo } from "../lib/extensions/pinned-repo";
 import { downloadPortableSource } from "../lib/extensions/portable-install";
 import { listDeviceExtensions, readDeviceExtensionApk } from "../lib/extensions/device";
@@ -658,6 +659,11 @@ class LibraryState {
     // A portable package has no APK to unpack: its bytes are one provider module, and the row says
     // so. Sending it down the APK path asked the runtime to install a `.js` as an Android package.
     if (entry.portable !== undefined) return this.installPortableEntry(entry.portable, repoUrl);
+    // An Aidoku `.aix`, a Suwatte `.stt` or a Paperback `index.js` has no host in this build. The
+    // screen hides the button, and this refuses the call too: one guard, in one place, so a deep
+    // link or a restored row cannot install a package that can never run.
+    const route = installRoute(entry);
+    if (route.host === null) throw new Error(`${entry.name} is ${route.missing ?? "a package this build cannot run"}`);
     const profile = this.profile;
     await this.ensureExtensionHost();
     if (this.profile !== profile) throw new Error("The library changed before the extension could be installed.");

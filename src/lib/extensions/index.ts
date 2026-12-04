@@ -25,6 +25,14 @@ export interface ExtensionSource {
 
 export interface ExtensionEntry {
   name: string;
+  /**
+   * Which ecosystem's index this row came from.
+   *
+   * Absent means Mihon/Keiyoushi: the rows that existed before there was more than one ecosystem.
+   * `apkUrl` then carries that ecosystem's own package URL (`.aix`, `.stt`, `<id>/index.js`), and
+   * `installRoute()` in `./neutral` says which host — if any — can run it.
+   */
+  ecosystem?: import("../repos/index").RepoKind;
   /** Android package name, e.g. `eu.kanade.tachiyomi.extension.all.mangadex`. */
   pkg: string;
   version: string;

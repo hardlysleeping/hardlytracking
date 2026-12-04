@@ -29,13 +29,13 @@ test("every candidate answering 404 is a missing index, not a failure", async ()
   assert.equal(error.message, `could not read a repository index from ${OFFICIAL_REPO_INDEX_URL}`);
 });
 
-test("a repository root with both names missing is a missing index too", async () => {
+test("a repository root whose index names are all missing is a missing index too", async () => {
   const error = await loadRepository("https://example.test/repo", { fetchImpl: missing }).then(
     () => null,
     (e) => e,
   );
   assert.equal(isMissingIndex(error), true);
-  assert.equal(error.tried.length, 2, "both published names were tried");
+  assert.equal(error.tried.length, 4, "every ecosystem's index name at that root was tried");
 });
 
 test("an index that is there but unreadable stays an error", async () => {
