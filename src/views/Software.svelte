@@ -16,7 +16,6 @@
   import { loadRepository, RepositoryError, type Repository } from "../lib/extensions/repository";
   import type { ExtensionEntry } from "../lib/extensions/index";
   import {
-    canonicalSoftwareUrl,
     repoRefusal,
     softwareFacts,
     type SoftwareAction,
@@ -42,7 +41,6 @@
   let notice = $state<string | null>(null);
   let busy = $state<SoftwareAction | null>(null);
   let confirming = $state(false);
-  let copied = $state(false);
   /** Sixty sources is a list, not a record: twelve is enough to see what it covers. */
   let allSources = $state(false);
 
@@ -217,12 +215,6 @@
     go(`/extensions?repo=${encodeURIComponent(repoUrl)}`);
   }
 
-  function share(): void {
-    const ref = { pkg, repo: repoUrl };
-    void navigator.clipboard?.writeText(canonicalSoftwareUrl(ref)).catch(() => undefined);
-    copied = true;
-  }
-
   function sourceHref(id: string): string {
     return pathTo("source", id.includes(":") ? id : `dalvik:src:${id}`);
   }
@@ -374,11 +366,6 @@
       </dd>
     </dl>
 
-    <div class="linkrow">
-      <span class="label">Link</span>
-      <code class="mono selectable">{canonicalSoftwareUrl({ pkg, repo: repoUrl })}</code>
-      <button class="chip small" onclick={() => share()}>{copied ? "Copied" : "Copy"}</button>
-    </div>
   {/if}
 </section>
 
@@ -522,30 +509,6 @@
     line-height: 1.55;
     color: var(--text-3);
     max-width: 62ch;
-  }
-
-  .linkrow {
-    display: flex;
-    align-items: center;
-    gap: var(--s2);
-    flex-wrap: wrap;
-    margin-top: var(--s4);
-    padding-top: var(--s3);
-    border-top: 1px solid var(--line);
-    font-size: var(--t-xs);
-    color: var(--text-3);
-  }
-
-  .linkrow .label {
-    text-transform: uppercase;
-    letter-spacing: 0.06em;
-  }
-
-  .linkrow code {
-    flex: 1;
-    min-width: 200px;
-    overflow-wrap: anywhere;
-    color: var(--text-2);
   }
 
   .warn {

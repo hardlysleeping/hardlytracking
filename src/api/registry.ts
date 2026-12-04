@@ -39,6 +39,7 @@ import type { LibraryStore } from "../lib/db/store";
 import type { CookieJar } from "../lib/webview/store";
 import { wirePreferences } from "../lib/extensions/prefs";
 import { createPortableProvider, type PortableRuntime } from "../lib/extensions/portable-provider";
+import { portableConfig, portableCoversKind } from "../lib/extensions/portable-config";
 import { openPortableWorker, type WorkerLike } from "../lib/extensions/worker/portable-worker";
 
 export interface RegistryConfig {
@@ -241,6 +242,8 @@ export async function createProviders(config: RegistryConfig): Promise<ProviderS
   const providers: SourceProvider[] = [];
   const warnings: string[] = [];
   const extensionList = config.extensionList ?? (() => config.store.listExtensions());
+  // Read once: the portable loop and the displacement rule must agree on what is installed.
+  const installedRows = await config.store.listExtensions();
   const portable = new Map<string, { provider: SourceProvider; runtime: PortableRuntime }>();
 
   const mihon = configuredMihonProvider(config);
@@ -282,7 +285,7 @@ export async function createProviders(config: RegistryConfig): Promise<ProviderS
       : config.komgaEnabled === undefined
         ? komgaEnabled()
         : config.komgaEnabled();
-  if (komgaOn) {
+  if (komgaOn && !portableCoversKind(installedRows, "komga")) {
     for (const server of komgaList ?? []) {
       if (!server.enabled || server.baseUrl === "" || server.username === "" || server.password === "") continue;
       const provider = createKomgaProvider({
@@ -339,13 +342,14 @@ export async function createProviders(config: RegistryConfig): Promise<ProviderS
    * A package that fails to start is a warning naming it and nothing else — one broken extension must
    * not cost the user the other sources on the same boot.
    */
-  for (const row of await config.store.listExtensions()) {
+  for (const row of installedRows) {
     if (row.portable === undefined) continue;
     if (row.enabled === false) continue;
     try {
       const runtime = await openPortableWorker({
         packageId: row.packageId,
         source: row.portable.source,
+        config: portableConfig(row.portable.kind),
         ...(config.fetchImpl === undefined ? {} : { request: config.fetchImpl as unknown as Transport }),
         ...(config.portableSpawn === undefined ? {} : { spawn: config.portableSpawn }),
       });

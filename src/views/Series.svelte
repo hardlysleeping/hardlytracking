@@ -18,37 +18,55 @@
   import SourceLink from "../components/SourceLink.svelte";
   import Sheet from "../components/Sheet.svelte";
   import MigrateSheet from "../components/MigrateSheet.svelte";
+  import TrackerCard from "../components/TrackerCard.svelte";
+  import { highestReadChapter } from "../lib/trackers/local";
+  import { copyText } from "../lib/clipboard";
   import { go, pathTo } from "../lib/nav";
+  import { startReading } from "../state/reader-pane.svelte";
   import { flipOrder, orderChapters, orderLabel, type ChapterOrder } from "../lib/chapter-order";
+  import { SELECTION_SETTLE_MS, settleSelection } from "../lib/selection";
   import { chapterTitle } from "../lib/titles";
 
   interface Props {
     seriesId: string;
     /** In a desktop split there is nothing to go back to: the shelf is already beside it. */
     embedded?: boolean;
+    /** A tracker bind or unlink changed what the library can filter on. */
+    onlibrarychange?: () => void;
   }
-  let { seriesId, embedded = false }: Props = $props();
+  let { seriesId, embedded = false, onlibrarychange }: Props = $props();
 
   let series = $state<Series | null>(null);
   let chapters = $state<Chapter[]>([]);
   let saved = $state(false);
   let busy = $state(true);
+  /** What the source did not receive, when a mark-read only landed on this device. */
+  let notice = $state<string | null>(null);
   let error = $state<string | null>(null);
   let position = $state<{ chapterId: string; page: number } | null>(null);
 
   let query = $state("");
   let onlyUnread = $state(false);
   let onlyDownloaded = $state(false);
-  let order = $state<ChapterOrder>("newest");
+  let order = $state<ChapterOrder>("oldest");
 
   let expanded = $state(false);
   let menuOpen = $state(false);
+  /** The answer to "Copy link": a copy, or the address the clipboard refused. */
+  let shareNote = $state<string | null>(null);
+  let shareNoteTimer: ReturnType<typeof setTimeout> | null = null;
   let chapterMenu = $state<Chapter | null>(null);
   /** The title the migration sheet is about; `null` closes it. */
   let migrating = $state<Series | null>(null);
 
   $effect(() => {
     void load(seriesId);
+    // Leaving the pane invalidates whatever it still has in flight: the generation is what every
+    // `current()` check compares against, so an answer that arrives after the pane is gone is
+    // dropped instead of writing into a screen nobody is looking at.
+    return () => {
+      loadGeneration += 1;
+    };
   });
 
   let loadGeneration = 0;
@@ -79,6 +97,11 @@
         position = rememberedPosition ?? null;
         busy = false;
       }
+      // The remote half waits for the selection to settle when this page is a pane. A burst of
+      // taps is one decision, and only the title it settles on is worth a round trip — the stored
+      // row above has already answered the finger. A full page skips the wait: opening a series is
+      // a decision, not a gesture, and 150 ms of nothing would just be a slower screen.
+      if (!(await settleSelection(embedded ? SELECTION_SETTLE_MS : 0, current))) return;
       // Through the library, not the provider: a migrated title asks the source its mapping names,
       // which is not the one its id was born on.
       const fresh = await library.details(id);
@@ -117,24 +140,52 @@
     const list = chapters.filter((chapter) => {
       if (onlyUnread && chapter.read) return false;
       if (onlyDownloaded && !downloads.isDownloaded(chapter.id)) return false;
-      if (needle !== "" && !chapter.name.toLowerCase().includes(needle)) return false;
+      // The row is labelled `chapterTitle()`, which invents "Chapter 12" for a nameless chapter —
+      // so the number on the row has to be findable by typing it.
+      if (needle !== "" && !chapterTitle(chapter).toLowerCase().includes(needle)) return false;
       return true;
     });
     // Always sorted, never "trust the host's order" — that is what made the toggle look dead.
     return orderChapters(list, order);
   });
 
+  /**
+   * The chapter a series starts at, in sequence — the same one for "Start reading" and the hero's
+   * download button, whatever order the host happened to send. Both used raw `chapters[0]` and
+   * `chapters[at the end]`, so on an ascending host one opened the newest chapter while the other
+   * fetched the oldest.
+   */
+  const opening = $derived(orderChapters(chapters, "oldest")[0] ?? null);
+
+  /** The listed chapters a bulk download would actually queue. */
+  const downloadable = $derived(shown.filter((chapter) => !downloads.isDownloaded(chapter.id) && !downloads.inQueue(chapter.id)));
+
   const unread = $derived(chapters.filter((chapter) => !chapter.read).length);
+  /**
+   * The furthest chapter actually read here.
+   *
+   * A bind seeds the tracker row with this, so a title that is forty chapters in does not start its
+   * service list at chapter one. Unread chapters are not evidence, so they do not count.
+   */
+  const highestRead = $derived(highestReadChapter(chapters));
   const next = $derived(position === null ? null : chapters.find((chapter) => chapter.id === position?.chapterId) ?? null);
 
+  /** In flight: the seat spins, and a second tap cannot start a second write. */
+  let saving = $state(false);
+
   async function toggleSaved(): Promise<void> {
-    if (series === null) return;
-    if (saved) {
-      await library.unsave(series.id);
-      saved = false;
-    } else {
-      await library.save(series, chapters);
-      saved = true;
+    if (series === null || saving) return;
+    saving = true;
+    try {
+      if (saved) {
+        await library.unsave(series.id);
+        saved = false;
+      } else {
+        await library.save(series, chapters);
+        saved = true;
+      }
+    } finally {
+      saving = false;
     }
   }
 
@@ -188,8 +239,18 @@
       await store.setRead(chapter.id, read);
     } else {
       const provider = providerFor(library.profile!.providers, chapter.id);
-      await provider.setRead(chapter.id, read).catch(() => {});
+      // The local write is what draws the ✓, and it is still worth making when the source is down —
+      // but a ✓ the source never heard about has to say so, or it survives every reload as a lie.
+      let reached = true;
+      try {
+        await provider.setRead(chapter.id, read);
+      } catch {
+        reached = false;
+      }
       await store.setRead(chapter.id, read);
+      if (!reached) {
+        notice = `${chapterTitle(chapter)} ${read ? "is marked read" : "is marked unread"} on this device only — the source did not answer, so it still has the old state.`;
+      }
     }
     chapters = chapters.map((row) => (row.id === chapter.id ? { ...row, read } : row));
     chapterMenu = null;
@@ -241,11 +302,21 @@
     }
   }
 
-  function share(): void {
+  /**
+   * Copy this title's address.
+   *
+   * The old version fired `navigator.clipboard?.writeText(...).catch(() => {})` and closed the menu:
+   * where the clipboard was missing or refused, the reader got no link and no answer. `copyText`
+   * reports what happened, and a failure shows the address itself so it can still be selected.
+   */
+  async function share(): Promise<void> {
     if (series === null) return;
     const url = `${location.origin}${location.pathname}#${pathTo("series", series.id)}`;
-    void navigator.clipboard?.writeText(url).catch(() => {});
     menuOpen = false;
+    const result = await copyText(url);
+    shareNote = result.copied ? "Link copied." : `Could not reach the clipboard here. The link is ${url}`;
+    if (shareNoteTimer !== null) clearTimeout(shareNoteTimer);
+    shareNoteTimer = result.copied ? setTimeout(() => (shareNote = null), 3000) : null;
   }
 
   function when(chapter: Chapter): string {
@@ -274,6 +345,8 @@
   </header>
 
   {#if error}<p class="banner">{error}</p>{/if}
+  {#if shareNote}<p class="banner note" role="status" data-share-note>{shareNote}</p>{/if}
+  {#if notice}<p class="banner note" role="status" data-mark-note>{notice}</p>{/if}
   {#if busy && series === null}<p class="empty">Loading…</p>{/if}
 
   {#if series}
@@ -285,30 +358,60 @@
         <p class="facts">{[series.status, `Source: ${series.provider}`].filter(Boolean).join(" · ")}</p>
         <div class="actions">
           {#if next}
-            <button class="btn primary wide" onclick={() => go(pathTo("read", seriesId, next.id))}>
+            <button class="btn primary wide" onclick={() => startReading(seriesId, next.id, embedded)}>
               Continue · {chapterTitle(next)}{position ? ` · p.${position.page + 1}` : ""}
             </button>
-          {:else if chapters.length > 0}
-            <button class="btn primary wide" onclick={() => go(pathTo("read", seriesId, chapters[chapters.length - 1].id))}>Start reading</button>
+          {:else if opening !== null}
+            <button class="btn primary wide" onclick={() => startReading(seriesId, opening.id, embedded)}>Start reading</button>
           {/if}
           <div class="pair">
-            <button class="btn" onclick={() => void toggleSaved()}>{saved ? "In library" : "Add to library"}</button>
-            {#if chapters.length > 0}
-              <button class="btn" disabled={downloads.inQueue(chapters[0].id)} onclick={() => downloads.enqueue(seriesId, chapters[0])}>Download</button>
-            {/if}
-          </div>
-          <SourceLink url={series.url} />
-        </div>
-        {#if saved && categories.items.length > 0}
-          <div class="cats">
-            {#each categories.items.filter((c) => !privacy.locked || !c.hidden) as category (category.id)}
-              <button disabled={privacy.locked} class="chip" class:on={(series.categoryIds ?? []).includes(category.id)} onclick={() => void toggleCategory(category.id)}>
-                {category.name}
+            <!-- In the library or not is the glyph and its tone: four cells alone, four cells with
+                 the last replaced by a tick when the title is on the shelf. Adding spins while the
+                 write is in flight, so the state after the tap is the state it shows. -->
+            <button
+              class="btn icon"
+              class:on={saved}
+              aria-pressed={saved}
+              aria-label={saved ? "In your library — tap to remove" : "Add to library"}
+              title={saved ? "In your library — tap to remove" : "Add to library"}
+              disabled={saving}
+              onclick={() => void toggleSaved()}
+            >
+              {#if saving}
+                <span class="spin" aria-hidden="true"></span>
+              {:else}
+                <svg viewBox="0 0 24 24" aria-hidden="true">
+                  <path d={saved ? "M4 4h7v7H4zM13 4h7v7h-7zM4 13h7v7H4zM13 17.5l2.5 2.5L20 15.5" : "M4 4h7v7H4zM13 4h7v7h-7zM4 13h7v7H4zM13 13h7v7h-7z"} />
+                </svg>
+              {/if}
+            </button>
+            {#if opening !== null}
+              <button
+                class="btn icon"
+                aria-label={`Download ${chapterTitle(opening)}`}
+                title="Download"
+                disabled={downloads.inQueue(opening.id)}
+                onclick={() => downloads.enqueue(seriesId, opening)}
+              >
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v10M8 10l4 4 4-4M5 20h14" /></svg>
               </button>
-            {/each}
+            {/if}
+            <SourceLink url={series.url} icon />
           </div>
-        {/if}
+        </div>
       </div>
+
+      <!-- The shelves this title sits in, under the row it belongs to: the cover is sized by the
+           text and the actions, and the chips are a second row rather than part of that measure. -->
+      {#if saved && categories.items.length > 0}
+        <div class="cats">
+          {#each categories.items.filter((c) => !privacy.locked || !c.hidden) as category (category.id)}
+            <button disabled={privacy.locked} class="chip" class:on={(series.categoryIds ?? []).includes(category.id)} onclick={() => void toggleCategory(category.id)}>
+              {category.name}
+            </button>
+          {/each}
+        </div>
+      {/if}
     </div>
 
     {#if series.description}
@@ -319,6 +422,13 @@
         {/if}
       </div>
     {/if}
+
+    <TrackerCard
+      {seriesId}
+      title={series.title}
+      localChapter={highestRead}
+      onchange={onlibrarychange}
+    />
 
     <section class="chapters">
       <header class="chead">
@@ -339,7 +449,9 @@
       </header>
 
       {#if chapters.length === 0}
-        <p class="empty">This source returned no chapters for this series.</p>
+        <!-- A slow source is not an empty source: Weeb Central takes seconds for its 1 198
+             chapters, and the page used to say "no chapters" for the whole wait. -->
+        <p class="empty">{busy ? "Loading chapters…" : "This source returned no chapters for this series."}</p>
       {:else if shown.length === 0}
         <p class="empty">No chapter matches these filters.</p>
       {:else}
@@ -357,12 +469,12 @@
                     heldId = "";
                     return;
                   }
-                  go(pathTo("read", seriesId, chapter.id));
+                  startReading(seriesId, chapter.id, embedded);
                 }}
                 onkeydown={(event) => {
                   if (event.key === "Enter" || event.key === " ") {
                     event.preventDefault();
-                    go(pathTo("read", seriesId, chapter.id));
+                    startReading(seriesId, chapter.id, embedded);
                   }
                   // Keyboard parity with the hold: a menu without a pointer.
                   if (event.key === "ContextMenu" || (event.shiftKey && event.key === "F10")) {
@@ -444,14 +556,18 @@
       <button class="menu-item" onclick={() => void toggleSaved()}>Add to library</button>
     {/if}
     <button class="menu-item" disabled={busy || unread === 0} onclick={() => void markAll()}>Mark all chapters read</button>
-    <button class="menu-item" onclick={() => downloads.enqueueMany(seriesId, shown.filter((c) => !downloads.isDownloaded(c.id)))}>
-      Download {shown.length} listed chapters
+    <!--
+      The count is what would actually be queued. `enqueueMany` skips chapters already here or
+      already queued, so a label of `shown.length` promised a tap that could do nothing at all.
+    -->
+    <button class="menu-item" disabled={downloadable.length === 0} onclick={() => downloads.enqueueMany(seriesId, downloadable)}>
+      {downloadable.length === 0 ? "Every listed chapter is already here" : `Download ${downloadable.length} listed chapter${downloadable.length === 1 ? "" : "s"}`}
     </button>
     <button class="menu-item" onclick={() => void downloads.removeSeries(seriesId)}>Delete downloads</button>
     {#if saved}
       <button class="menu-item" onclick={() => { menuOpen = false; migrating = series; }}>Migrate to another source</button>
     {/if}
-    <button class="menu-item" onclick={share}>Copy link to this series</button>
+    <button class="menu-item" onclick={() => void share()}>Copy link to this series</button>
   </div>
 </Sheet>
 
@@ -469,7 +585,7 @@
     {@const aboveUnread = above.filter((row) => !row.read).length}
     {@const belowUnread = below.filter((row) => !row.read).length}
     <div class="menu">
-      <button class="menu-item" onclick={() => go(pathTo("read", seriesId, chapter.id))}>Read</button>
+      <button class="menu-item" onclick={() => startReading(seriesId, chapter.id, embedded)}>Read</button>
       {#if chapter.read}
         <button class="menu-item" onclick={() => void setRead(chapter, false)}>Mark unread</button>
       {:else}
@@ -503,9 +619,12 @@
     padding: var(--s3) var(--s4) var(--s8);
     max-width: 980px;
     /* Same gutter cap as a source page: sixteen pixels of shell margin on each side was the width
-       the issue rows and the hero were paying for. See Source.svelte for the rule. */
-    padding-left: min(var(--pad-x), var(--s2)) !important;
-    padding-right: min(var(--pad-x), var(--s2)) !important;
+       the issue rows and the hero were paying for. Declared as the view's gutter, not only as its
+       padding, so the sticky header in app.css cancels exactly this much and the page cannot be
+       dragged sideways by the difference (it was 8 px per side, a 456 px bar in a 440 px window). */
+    --view-pad-x: min(var(--pad-x), var(--s2));
+    padding-left: var(--view-pad-x) !important;
+    padding-right: var(--view-pad-x) !important;
   }
 
   .view.embedded {
@@ -540,11 +659,16 @@
     stroke-linejoin: round;
   }
 
+  /* Two columns, and the artwork is the height of the first row — the title down to the action
+     row — instead of its own 2:3 guess. A cover that ends wherever its aspect ratio said left a
+     ragged edge under the actions and a gap under the cover. */
   .hero {
-    display: flex;
-    gap: var(--s3);
+    display: grid;
+    grid-template-columns: clamp(128px, 38%, 168px) minmax(0, 1fr);
+    column-gap: var(--s3);
+    row-gap: var(--s2);
     margin-bottom: var(--s4);
-    align-items: start;
+    align-items: stretch;
   }
 
   /*
@@ -554,14 +678,18 @@
    * buttons below it are content-sized instead of stretched.
    */
   .hero > :global(div.cover.hero) {
+    grid-column: 1;
+    grid-row: 1;
     width: 100%;
-    flex: 0 0 clamp(128px, 38%, 168px);
+    aspect-ratio: auto;
+    align-self: stretch;
   }
 
   .meta {
+    grid-column: 2;
+    grid-row: 1;
     display: grid;
     grid-template-columns: minmax(0, 1fr);
-    flex: 1;
     gap: var(--s2);
     align-content: start;
     min-width: 0;
@@ -601,21 +729,42 @@
     text-align: center;
   }
 
-  /* Content-sized, not two half-columns: these are two short verbs, and stretching them to the
-     whole column is what squeezed the cover beside them. */
+  /* One row of glyphs, never a wrapped stack: three 36 px seats and their gaps are 124 px, which
+     fits beside the cover even in the narrowest pane. */
   .pair {
     display: flex;
-    flex-wrap: wrap;
+    flex-wrap: nowrap;
+    align-items: center;
     gap: var(--s2);
   }
-
+  /* Square seats: the three glyphs read as one row of equal controls rather than three pills of
+     different heights. */
   .pair .btn {
-    width: auto;
-    min-width: 7.5rem;
-    padding: 0 var(--s3);
+    width: 40px;
+    min-width: 40px;
+    min-height: 40px;
+    padding: 0;
+  }
+
+  /* The in-flight mark for the library seat: an arc of the seat's own colour, turning. */
+  .spin {
+    width: 16px;
+    height: 16px;
+    border: 2px solid currentColor;
+    border-right-color: transparent;
+    border-radius: 50%;
+    animation: turn 700ms linear infinite;
+  }
+  @keyframes turn {
+    to { transform: rotate(360deg); }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .spin { animation-duration: 2.4s; }
   }
 
   .cats {
+    grid-column: 2;
+    grid-row: 2;
     display: flex;
     flex-wrap: wrap;
     gap: var(--s2);
@@ -678,8 +827,10 @@
     margin-left: var(--s2);
   }
 
+  /* The order belongs to the count it orders: "12 chapters · 3 unread · Oldest first" reads as
+     one sentence, so the chip sits beside it rather than pinned to the far edge. */
   .sortchip {
-    margin-left: auto;
+    margin-left: 0;
   }
 
   .cacts {
@@ -692,9 +843,12 @@
   }
 
   .cacts .field {
-    width: 160px;
+    flex: 1 1 120px;
+    width: auto;
+    min-width: 0;
     padding: 5px var(--s2);
   }
+  .cacts .chip { flex: none; }
 
   .list {
     list-style: none;

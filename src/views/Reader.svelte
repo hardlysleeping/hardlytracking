@@ -23,21 +23,54 @@
   import { tick, untrack } from "svelte";
   import { go, pathTo } from "../lib/nav";
   import { leaveReader, readerOriginLabel } from "../lib/reader-origin";
-  import { pageSrc } from "../lib/pages";
-  import { RUNTIME_DEADLINE_MS, withDeadline } from "../lib/deadline";
+  import { pageSrc, retryPageSrc } from "../lib/pages";
+  import { BOOK_DEADLINE_MS, RUNTIME_DEADLINE_MS, withDeadline } from "../lib/deadline";
   import { INACTIVITY_TIMEOUT_MS, sessionEndAt, shouldEndForBackground, type SessionClose } from "../lib/history";
   import Sheet from "../components/Sheet.svelte";
   import { plugins } from "../state/plugins.svelte";
   import { READ_AHEAD_CHOICES, readAheadOf } from "../lib/reader-ahead";
-  import { SCALE_MAX, SCALE_MAX_PERCENT, SCALE_MIN_PERCENT, scaleFor, scaleOf, scalePercent, withScale } from "../lib/reader-scale";
+  import { SCALE_DEFAULT, SCALE_MAX_PERCENT, SCALE_MIN_PERCENT, scaleFor, scaleOf, scalePercent, withScale } from "../lib/reader-scale";
   import { advancePx, AUTOSCROLL_CURVES, AUTOSCROLL_SPEEDS, progressOf } from "../lib/autoscroll";
   import { ReaderQueue, ReaderTap, readerOrder, type ReaderJob } from "../lib/reader";
+  import { currentPage, remember } from "../lib/reader-scroll";
+  import { readerPane } from "../state/reader-pane.svelte";
+  import { createWakeLock, wakeLockAvailable } from "../lib/wake-lock";
 
   interface Props {
     seriesId: string;
     chapterId: string;
+    /**
+     * Drawn inside a pane of the library rather than on its own screen.
+     *
+     * Everything the screen version does with the *window* is wrong here: it cannot be `fixed`,
+     * its exit door cannot navigate away, and swapping chapter must not rewrite the address bar
+     * into a route that would unmount the shelf this pane sits beside.
+     */
+    pane?: boolean;
+    /** Closing the pane, from the exit door or Esc. */
+    onclose?: () => void;
+    /** Opening another chapter in the same pane. */
+    onnavigate?: (chapterId: string) => void;
   }
-  let { seriesId, chapterId }: Props = $props();
+  let { seriesId, chapterId, pane = false, onclose, onnavigate }: Props = $props();
+
+  /** Out of the chapter: back to the shelf in a pane, back to the origin on a screen. */
+  function exit(): void {
+    if (pane) {
+      onclose?.();
+      return;
+    }
+    leaveReader(owner);
+  }
+
+  /** Another chapter, kept in the same place. */
+  function openChapter(id: string): void {
+    if (pane) {
+      onnavigate?.(id);
+      return;
+    }
+    go(pathTo("read", owner, id));
+  }
 
   let pages = $state<Page[]>([]);
   /** Where the exit door goes, read once: the router recorded it before this screen mounted. */
@@ -53,6 +86,10 @@
   let pageAspect = $state(0);
   let aspects = $state<Record<number, number>>({});
   let notes = $state<Record<number, string>>({});
+  /** Pages whose bytes are being fetched right now, so a blank box can say it is working. */
+  let loading = $state<Record<number, boolean>>({});
+  /** How many times a page has been retried. A retried page is remounted, so its job runs again. */
+  let attempts = $state<Record<number, number>>({});
   let generation = 0;
 
   function schedulePages(): void {
@@ -75,13 +112,21 @@
     if (scaleTimer !== null) { clearTimeout(scaleTimer); scaleTimer = null; }
   });
 
-  function lazyPage(node: HTMLImageElement, page: Page): { destroy: () => void } {
+  function lazyPage(node: HTMLImageElement, params: { page: Page; attempt: number }): { destroy: () => void } {
+    const { page, attempt } = params;
     let live = true;
     const job: ReaderJob = { async run(signal) {
       try {
+        loading[page.index] = true;
         // Producers may not accept AbortSignal. Cancel our wait/activity immediately and discard
         // late results; native work may finish internally but cannot own the next chapter's UI.
-        const src = await withDeadline(pageSrc(page, signal), 45_000, `page ${page.index + 1}`, signal);
+        //
+        // The first attempt points the <img> at the page's own URL. A retry asks for the bytes
+        // through the native transport instead, because the request that just failed is the one an
+        // <img> can make, and making it again fails the same way.
+        const src = attempt > 0
+          ? await withDeadline(retryPageSrc(page, signal), 45_000, `page ${page.index + 1}`, signal)
+          : await withDeadline(pageSrc(page, signal), 45_000, `page ${page.index + 1}`, signal);
         if (!live || signal.aborted) return;
         await new Promise<void>((resolve, reject) => {
           const cleanup = () => {
@@ -127,16 +172,34 @@
         if (!live || signal.aborted) return;
         node.removeAttribute('src');
         notes[page.index] = error instanceof Error ? error.message : String(error);
+      } finally {
+        // The box stops saying "loading" whatever happened; the error card is what speaks next.
+        if (live) delete loading[page.index];
       }
     }};
     jobs.set(page.index, job);
     void tick().then(schedulePages);
     return { destroy() {
       live = false;
+      delete loading[page.index];
       if (jobs.get(page.index) === job) jobs.delete(page.index);
       void tick().then(schedulePages);
       // pages.ts / imageCache own these URLs and their bounded caches, not the DOM action.
     }};
+  }
+
+  /**
+   * Ask for one page again, once.
+   *
+   * The box is remounted (its key carries the attempt number), which runs the page's job from the
+   * start — the same path that was interrupted, not a second, parallel one. Only one retry is
+   * offered per page: a source that failed twice is not going to answer, and a button that keeps
+   * trying is a button that hides that.
+   */
+  function retryPage(page: Page): void {
+    delete notes[page.index];
+    delete loading[page.index];
+    attempts[page.index] = (attempts[page.index] ?? 0) + 1;
   }
 
   const tap = new ReaderTap();
@@ -161,12 +224,65 @@
   let fromDownload = $state(false);
   /** Set when the chapter is on this device but not all of it: pages that arrived, and the rest. */
   let partialNotice = $state<string | null>(null);
+  /** Set when the page list came from the database because the source did not answer. */
+  let storedNotice = $state<string | null>(null);
+  /** A line about a control the runtime could not honour (a fullscreen request it refuses). */
+  let controlNotice = $state<string | null>(null);
 
   let chrome = $state(true);
   let settingsOpen = $state(false);
   let hideTimer: ReturnType<typeof setTimeout> | null = null;
 
   let scroller = $state<HTMLDivElement | null>(null);
+
+  /**
+   * The pages currently intersecting the scroller, as the intersection observer last reported them.
+   *
+   * This is what makes the scroll handler cheap: `onScroll` measures these and nothing else, so a
+   * 214-page chapter no longer costs 214 laid-out boxes per frame.
+   */
+  const seen = new Set<number>();
+  /** One measurement pass per animation frame, however many scroll events arrive. */
+  let scrollFrame: number | null = null;
+  let pageObserver: IntersectionObserver | null = null;
+
+  $effect(() => {
+    const host = scroller;
+    // A webview without an observer (or a test) still reads: the handler falls back to the current
+    // page, and `scrollToPage` is what actually moves the scroller.
+    if (host === null || typeof IntersectionObserver === "undefined") return;
+    const observer = new IntersectionObserver(
+      (entries) => {
+        remember(seen, entries.map((entry) => ({
+          index: Number((entry.target as HTMLElement).dataset.page),
+          visible: entry.isIntersecting,
+        })));
+        if (entries.length > 0) void tick().then(() => measureCurrent());
+      },
+      { root: host, threshold: 0 },
+    );
+    pageObserver = observer;
+    // Boxes mounted before the scroller existed (the first paint) are picked up on the next tick.
+    void tick().then(() => {
+      for (const element of host.querySelectorAll<HTMLElement>("[data-page]")) observer.observe(element);
+    });
+    return () => {
+      observer.disconnect();
+      if (pageObserver === observer) pageObserver = null;
+      seen.clear();
+    };
+  });
+
+  /** Register one page box with the shared observer, and drop it when its box goes away. */
+  function trackPage(node: HTMLElement): { destroy: () => void } {
+    pageObserver?.observe(node);
+    return {
+      destroy() {
+        pageObserver?.unobserve(node);
+        seen.delete(Number(node.dataset.page));
+      },
+    };
+  }
 
   /**
    * Autoscroll: off until started, and it moves the scroller itself.
@@ -272,6 +388,26 @@
   let owner = untrack(() => seriesId);
 
   /**
+   * The title's own name, for the top bar's door back to its issue list.
+   *
+   * A chapter id knows the series id but not the title, so this is asked of the library in the
+   * background: a slow metadata answer must never hold up the pages, and the line appears when it
+   * lands. Naming it here means a hidden or locked issue is still reachable — the door is the title
+   * page, not the chapter it happens to be showing.
+   */
+  let seriesTitle = $state("");
+
+  async function loadSeriesTitle(id: string): Promise<void> {
+    if (id === "") return;
+    try {
+      const meta = await library.resolveSeriesMeta(id);
+      if (meta !== null && owner === id) seriesTitle = meta.title;
+    } catch {
+      // A title we cannot name keeps the chapter line alone; the back door still works.
+    }
+  }
+
+  /**
    * Page size, per title (see `lib/reader-scale`).
    *
    * `1` is the fit, which is what every title is drawn at until the reader says otherwise; below it
@@ -288,7 +424,8 @@
   let pendingScale: number | null = null;
 
   const pageScale = $derived(draftScale ?? scaleFor(settings.readerScale, scaleOwner));
-  const scaled = $derived(pageScale < SCALE_MAX);
+  /** Anything that is not the fit needs the Fit chip and the centred slot; zooming in counts. */
+  const scaled = $derived(pageScale !== SCALE_DEFAULT);
   const scaleValue = $derived(scalePercent(pageScale));
 
   function writeScale(value: number): void {
@@ -339,6 +476,9 @@
     { id: "paged", label: "Paged" },
     { id: "ltr", label: "Left → right" },
     { id: "rtl", label: "Right → left" },
+    // Two pages at once, gutter down the middle. It is the shape a Duo, a desktop window or a
+    // two-pane library asks for, so it is offered only when the library is in two-pane mode.
+    { id: "duo", label: "Two pages" },
   ] as const;
 
   const FITS = [
@@ -350,14 +490,49 @@
 
   /** Plugin reader entries. Empty unless a plugin declared one and the user granted ui.reader. */
   const pluginActions = $derived(plugins.actionsFor("reader"));
+  const duo = $derived(settings.readerMode === "duo" && (settings.libraryPane === "split" || settings.libraryPane === "three"));
+  /** Pages as spreads: page 1 alone, then 2+3, 4+5 — the way a printed book falls open. */
+  const pairs = $derived.by(() => {
+    const out: Page[][] = [];
+    if (!duo) return out;
+    for (let i = 0; i < pages.length; i += 2) {
+      const first = pages[i];
+      if (first === undefined) break;
+      const next = pages[i + 1];
+      out.push(next === undefined ? [first] : [first, next]);
+    }
+    return out;
+  });
   const horizontal = $derived(settings.readerMode === "paged" || settings.readerMode === "ltr" || settings.readerMode === "rtl");
   const rtl = $derived(settings.readerMode === "rtl");
 
   $effect(() => {
     const id = chapterId;
     void seriesId; // A corrected route/profile also owns a distinct load lifecycle.
+    // A restart of the chapter already open in this pane changes nothing else, so the reload
+    // counter is what makes the load run again.
+    void readerPane.reloads;
     if (library.profile !== null) untrack(() => { void load(id); });
     return () => { generation++; loadController?.abort(); queue.cancel(); };
+  });
+
+  /**
+   * Keep the screen on while a chapter is open, when the reader asked for it.
+   *
+   * The lock belongs to the chapter, not to the setting alone: holding it on the shelf would burn a
+   * phone for nothing. `createWakeLock` re-asks on return to the foreground, because the platform
+   * drops the lock whenever the page is hidden.
+   */
+  const wakeLock = createWakeLock();
+  const wakeLockSupported = wakeLockAvailable();
+  $effect(() => {
+    const wanted = settings.keepAwake && pages.length > 0;
+    if (!wanted) {
+      wakeLock.release();
+      return;
+    }
+    wakeLock.hold();
+    return () => wakeLock.release();
   });
 
   /**
@@ -541,9 +716,13 @@
     draftScale = null;
     scaleOwner = seriesId;
     partialNotice = null;
+    storedNotice = null;
     // A chapter that fails to load must not leave the last one's pages on screen: "1 / 124" beside
     // another book's error reads as if this chapter were 124 pages long.
     pages = [];
+    // The observer's set belongs to the chapter being left; keeping it would measure a page box
+    // that no longer exists (and the next chapter's page 1 would not be in it).
+    seen.clear();
 
     chapterName = "";
     chapters = [];
@@ -558,13 +737,22 @@
       // was waiting on, in the same 30 s the rest of the app uses for a source that has gone quiet.
       // A downloaded chapter wins: it is the one that works with no network.
       const local = await guard(withDeadline(downloads.local(id), RUNTIME_DEADLINE_MS, "this device's downloads", signal));
+      // An archive.org volume is a file that has to arrive before it has any pages, so its page list
+      // gets the book's deadline. Thirty seconds is right for a metadata call and reported a healthy
+      // 469 MB scan as a source that had gone quiet.
+      const pagesDeadline = id.startsWith("archive:") ? BOOK_DEADLINE_MS : RUNTIME_DEADLINE_MS;
       const nextPages = local === null
-        ? await guard(withDeadline(library.pages(id), RUNTIME_DEADLINE_MS, 'the page list', signal)) : null;
+        ? await guard(withDeadline(library.pageList(id), pagesDeadline, 'the page list', signal)) : null;
       const progress = await guard(withDeadline(library.profile.store.getProgress(id), RUNTIME_DEADLINE_MS, 'the library database', signal));
-      index = Math.min(progress?.page ?? 0, Math.max((local?.urls.length ?? nextPages?.length ?? 0) - 1, 0));
+      index = Math.min(progress?.page ?? 0, Math.max((local?.urls.length ?? nextPages?.pages.length ?? 0) - 1, 0));
       fromDownload = local !== null;
       if (local !== null) openLocal(local, signal);
-      else pages = nextPages ?? [];
+      else pages = nextPages?.pages ?? [];
+      // The list was not confirmed by its source this time: say so, rather than present a stored
+      // list as if the source had just sent it. It still reads — that is the point of keeping it.
+      storedNotice = nextPages?.source === "stored"
+        ? "Using the page list saved on this device. The source did not answer."
+        : null;
       // Only the resumed/current page may start first. Metadata/history are not a paint gate.
       busy = false;
       await tick();
@@ -578,7 +766,8 @@
       // on the address bar, the back link and the two chapter buttons all use `owner`.
       owner = await guard(ownerOf(seriesId, id, signal));
       scaleOwner = owner;
-      if (owner !== seriesId) history.replaceState(null, "", `#${pathTo("read", owner, id)}`);
+      void loadSeriesTitle(owner);
+      if (!pane && owner !== seriesId) history.replaceState(null, "", `#${pathTo("read", owner, id)}`);
 
       // The chapter list is a nicety for the name and the prev/next buttons; with the host down
       // it must not stop a downloaded chapter from opening, so the stored list is the fallback.
@@ -637,21 +826,40 @@
   function onScroll(): void {
     const host = scroller;
     if (host === null || pages.length === 0) return;
-    const position = host.scrollTop;
+    // One measurement pass per frame, not per scroll event: a trackpad reports dozens a second and
+    // every one of them used to force a layout for every page in the chapter.
+    if (scrollFrame !== null) return;
+    scrollFrame = requestAnimationFrame(() => {
+      scrollFrame = null;
+      measureCurrent();
+    });
+  }
+
+  /**
+   * The page being read, from the boxes the observer says are on screen.
+   *
+   * `seen` is maintained by the `[data-page]` boxes as they enter and leave the scroller, so this
+   * asks the browser about the two or three pages in front of the reader rather than the whole
+   * chapter. When the set is empty — a fling that outran the observer, or the first frame after a
+   * chapter change — the page stays where it is instead of snapping to page one.
+   */
+  function measureCurrent(): void {
+    const host = scroller;
+    if (host === null || pages.length === 0) return;
     const viewport = host.getBoundingClientRect();
-    // The page whose top/left edge is nearest the viewport's is the one being read.
-    let best = 0;
-    let bestDistance = Number.POSITIVE_INFINITY;
-    for (const element of host.querySelectorAll<HTMLElement>("[data-page]")) {
-      const bounds = element.getBoundingClientRect();
-      const distance = horizontal
-        ? Math.abs(rtl ? bounds.right - viewport.right : bounds.left - viewport.left)
-        : Math.abs(element.offsetTop - position);
-      if (distance < bestDistance) {
-        bestDistance = distance;
-        best = Number(element.dataset.page);
+    const position = host.scrollTop;
+    const candidates: Array<{ index: number; distance: number }> = [];
+    for (const pageIndex of seen) {
+      const element = host.querySelector<HTMLElement>(`[data-page="${pageIndex}"]`);
+      if (element === null) continue;
+      if (horizontal) {
+        const bounds = element.getBoundingClientRect();
+        candidates.push({ index: pageIndex, distance: Math.abs(rtl ? bounds.right - viewport.right : bounds.left - viewport.left) });
+      } else {
+        candidates.push({ index: pageIndex, distance: Math.abs(element.offsetTop - position) });
       }
     }
+    const best = currentPage(candidates, index);
     if (best !== index) {
       index = best;
       void saveSoon();
@@ -706,6 +914,10 @@
 
   function onKey(event: KeyboardEvent): void {
     if (settingsOpen) return;
+    // In a pane the library is still on screen beside the page, and typing in it is not a page
+    // turn. The screen version has nothing else to type into, so it keeps the window.
+    const target = event.target;
+    if (pane && target instanceof HTMLElement && target.closest("input, textarea, select, [contenteditable='true']") !== null) return;
     const key = event.key;
     if (key === "ArrowRight" || key === "ArrowDown" || key === " " || key === "PageDown") {
       event.preventDefault();
@@ -714,22 +926,47 @@
       event.preventDefault();
       step(key === "PageUp" ? -1 : rtl ? 1 : -1);
     } else if (key === "j" || key === "J") {
-      if (following !== null) go(pathTo("read", owner, following.id));
+      if (following !== null) openChapter(following.id);
     } else if (key === "k" || key === "K") {
-      if (previous !== null) go(pathTo("read", owner, previous.id));
+      if (previous !== null) openChapter(previous.id);
     } else if (key === "f" || key === "F") {
-      if (document.fullscreenElement === null) void document.documentElement.requestFullscreen?.();
-      else void document.exitFullscreen?.();
+      void toggleFullscreen();
     } else if (key === "r" || key === "R") {
       void toggleRead();
     } else if (key === "Escape") {
-      if (chrome) leaveReader(owner);
+      if (pane) exit();
+      else if (chrome) leaveReader(owner);
       else showChrome();
     }
   }
 
   function mode(next: typeof settings.readerMode): void {
     settings.set("readerMode", next);
+  }
+
+  /**
+   * The F key: fullscreen, or a sentence saying this shell has none.
+   *
+   * A packaged WebView on iOS and inside a desktop window has no Fullscreen API, and the old
+   * `requestFullscreen?.()` swallowed that as a no-op — a key that did nothing with no answer. A
+   * refusal (an unfocused window, a permission policy) is the same case: say it once, carry on.
+   */
+  async function toggleFullscreen(): Promise<void> {
+    if (typeof document === "undefined") return;
+    controlNotice = null;
+    try {
+      if (document.fullscreenElement !== null) {
+        await document.exitFullscreen();
+        return;
+      }
+      if (typeof document.documentElement.requestFullscreen !== "function" || document.fullscreenEnabled === false) {
+        controlNotice = "This build has no fullscreen mode — the reader already fills the window. The F key does nothing here.";
+        return;
+      }
+      await document.documentElement.requestFullscreen();
+    } catch {
+      controlNotice = "Fullscreen was refused by this window. The reader still fills the app.";
+    }
   }
   $effect(() => {
     settings.readerMode; settings.readerFit;
@@ -742,19 +979,29 @@
 
 <svelte:window onkeydown={onKey} />
 
-<section class="reader" class:hide={!chrome}>
+<section class="reader" class:hide={!chrome} class:pane>
   <header class="chrome top" class:shown={chrome || stuck}>
     <!--
       One exit, to the screen this reader was opened from. A ▶ on a library card resumes a chapter
       without ever showing the series page, so "Back to series" used to land on a page the reader had
       not asked for and lose the shelf they left; the label names where this door actually goes.
     -->
-    <button class="btn ghost icon" aria-label={backLabel === "the series" ? "Back to the series" : `Back to ${backLabel}`} title={backLabel === "the series" ? "Back to the series" : `Back to ${backLabel}`} onclick={() => leaveReader(owner)}>
+    <button class="btn ghost icon" aria-label={backLabel === "the series" ? "Back to the series" : `Back to ${backLabel}`} title={backLabel === "the series" ? "Back to the series" : `Back to ${backLabel}`} onclick={exit}>
       <svg viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7" /></svg>
     </button>
     <div class="titles">
-      <span class="t">{chapterName || "Chapter"}</span>
-      <span class="s">{pages.length > 0 ? `${index + 1} / ${pages.length}` : ""}{fromDownload ? " · offline" : ""}</span>
+      <!--
+        The title, then the chapter. A reader who wants the issue list should not have to leave the
+        chapter first: the title is the door to the series page, and it names the title in addition
+        to the issue the way a bookshelf does.
+      -->
+      {#if seriesTitle !== ""}
+        <button class="st" title={`Open ${seriesTitle}`} aria-label={`Open ${seriesTitle}`} onclick={() => go(pathTo("series", owner))}>{seriesTitle}</button>
+      {/if}
+      <span class="line">
+        <span class="t">{chapterName || "Chapter"}</span>
+        <span class="s">{pages.length > 0 ? `${index + 1} / ${pages.length}` : ""}{fromDownload ? " · offline" : ""}</span>
+      </span>
     </div>
     <button class="btn ghost icon" aria-label="Mark as read" aria-pressed={read} onclick={() => void toggleRead()}>
       <svg viewBox="0 0 24 24"><path d={read ? "M5 13l4 4L19 7" : "M5 12h14"} /></svg>
@@ -777,6 +1024,8 @@
     </div>
   {/if}
   {#if partialNotice}<p class="banner note">{partialNotice}</p>{/if}
+  {#if storedNotice}<p class="banner note" data-pages="stored">{storedNotice}</p>{/if}
+  {#if controlNotice}<p class="banner note" role="status" data-control-notice>{controlNotice}</p>{/if}
   {#if busy}<p class="loading">Fetching pages…</p>{/if}
   <!-- A chapter that loaded and produced nothing used to be a blank screen with "—" in the footer:
        no error, no pages, nothing to press. It is the shape of a page list that came back empty —
@@ -818,11 +1067,13 @@
       style:--gap="{settings.pageGap}px"
       style:--page-scale={pageScale}
     >
-      {#each pages as page (page.index)}
+      {#snippet pageBox(page: Page)}
         <div
           class="page"
           data-page={page.index}
+          use:trackPage
           data-note={notes[page.index]}
+          data-loading={loading[page.index] === true ? "true" : undefined}
           style:--aspect={aspects[page.index] ?? (pageAspect || .7)}
         >
           {#if Math.abs(page.index - index) > pageWindow}
@@ -831,7 +1082,7 @@
                  "on screen" for every lazy image in it. -->
           {:else if page.url !== '' || page.open !== undefined}
             <img
-              use:lazyPage={page}
+              use:lazyPage={{ page, attempt: attempts[page.index] ?? 0 }}
               alt={`Page ${page.index + 1} of ${pages.length}`}
               decoding="async"
               draggable="false"
@@ -839,8 +1090,40 @@
           {:else}
             <div class="missing" role="note">Page {page.index + 1} is not on this device</div>
           {/if}
+          <!--
+            A page that failed is a card with a control, not a sentence painted by CSS.
+
+            The note used to be a `::after` pseudo-element: it could not be focused, could not be
+            pressed, and could not be read by anything looking for a button — the only retry was
+            the whole chapter's. The card keeps the box (so the reader's place does not move) and
+            says what happened next to the one action that can help.
+          -->
+          {#if notes[page.index]}
+            <div class="pageerror" role="alert" data-page-error={page.index}>
+              <p>{notes[page.index]}</p>
+              {#if (attempts[page.index] ?? 0) < 1}
+                <button class="btn" onclick={() => retryPage(page)}>Retry page {page.index + 1}</button>
+              {:else}
+                <p class="hint">This page did not load on a second attempt.</p>
+              {/if}
+            </div>
+          {:else if loading[page.index] === true}
+            <p class="pageloading" aria-live="polite">Loading page {page.index + 1}…</p>
+          {/if}
         </div>
-      {/each}
+      {/snippet}
+
+      {#if duo}
+        <!-- Two pages at once, with the gutter down the middle and no handle on it: a spread is a
+             page shape, not a pane you resize. -->
+        {#each pairs as pair (pair[0].index)}
+          <div class="pair">
+            {#each pair as page (`${page.index}:${attempts[page.index] ?? 0}`)}{@render pageBox(page)}{/each}
+          </div>
+        {/each}
+      {:else}
+        {#each pages as page (`${page.index}:${attempts[page.index] ?? 0}`)}{@render pageBox(page)}{/each}
+      {/if}
     </div>
 
 
@@ -874,8 +1157,14 @@
       </div>
     {/if}
     <div class="turn">
-      <button class="btn" disabled={previous === null} onclick={() => previous && go(pathTo("read", owner, previous.id))}>‹ Previous chapter</button>
-      <button class="btn" disabled={following === null} onclick={() => following && go(pathTo("read", owner, following.id))}>Next chapter ›</button>
+      <!-- Two arrows, no words: the footer already says which chapter this is, and the label the
+           buttons lost still names them to a screen reader and to a long press. -->
+      <button class="btn icon" aria-label="Previous chapter" title="Previous chapter" disabled={previous === null} onclick={() => previous && openChapter(previous.id)}>
+        <svg viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7" /></svg>
+      </button>
+      <button class="btn icon" aria-label="Next chapter" title="Next chapter" disabled={following === null} onclick={() => following && openChapter(following.id)}>
+        <svg viewBox="0 0 24 24"><path d="M9 5l7 7-7 7" /></svg>
+      </button>
     </div>
   </footer>
 </section>
@@ -884,7 +1173,7 @@
   <div class="group">
     <span class="label">Reading mode</span>
     <div class="chips">
-      {#each MODES as option (option.id)}
+      {#each MODES.filter((option) => option.id !== "duo" || settings.libraryPane === "split" || settings.libraryPane === "three") as option (option.id)}
         <button class="chip" class:on={settings.readerMode === option.id} onclick={() => mode(option.id)}>{option.label}</button>
       {/each}
     </div>
@@ -913,10 +1202,10 @@
       />
       <span class="scaleval">{scaleValue}%</span>
       {#if scaled}
-        <button class="chip" onclick={() => { setPageScale(SCALE_MAX); flushScale(); }}>Fit</button>
+        <button class="chip" onclick={() => { setPageScale(SCALE_DEFAULT); flushScale(); }}>Fit</button>
       {/if}
     </div>
-    <p class="hint">Remembered for this title, in every reading mode. All the way out is the fit: the page fills the screen.</p>
+    <p class="hint">Remembered for this title, in every reading mode. 100 % is the fit; above it the page zooms in and pans, below it the page shrinks and centres.</p>
   </div>
   <div class="group">
     <span class="label">Read ahead</span>
@@ -950,8 +1239,18 @@
     <input type="checkbox" checked={settings.tapZones} onchange={(event) => settings.set("tapZones", event.currentTarget.checked)} />
   </label>
   <label class="row">
-    <span>Keep the screen awake</span>
-    <input type="checkbox" checked={settings.keepAwake} onchange={(event) => settings.set("keepAwake", event.currentTarget.checked)} />
+    <span>
+      Keep the screen awake
+      {#if !wakeLockSupported}
+        <small class="hintline">This device does not let the app hold the screen on, so the switch has no effect here.</small>
+      {/if}
+    </span>
+    <input
+      type="checkbox"
+      checked={settings.keepAwake}
+      disabled={!wakeLockSupported}
+      onchange={(event) => settings.set("keepAwake", event.currentTarget.checked)}
+    />
   </label>
   {#if pluginActions.length > 0}
     <!--
@@ -979,6 +1278,15 @@
     display: flex;
     flex-direction: column;
     overflow: hidden;
+  }
+
+  /* In a pane the page is one column of the library: it fills the box it is given instead of the
+     window, and the chrome anchors to that box. */
+  .reader.pane {
+    position: relative;
+    inset: auto;
+    height: 100%;
+    min-height: 0;
   }
 
   .chrome {
@@ -1035,6 +1343,29 @@
     gap: 1px;
   }
 
+  /* The title is a door, not a label: it sits above the issue and opens the series page. Small,
+     quiet, and never taller than the line it replaced — the bar keeps its height. */
+  .st {
+    all: unset;
+    font-size: var(--t-xs);
+    color: var(--text-2);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    cursor: pointer;
+    line-height: 1.3;
+  }
+
+  .st:hover { color: var(--text-1); }
+  .st:active { opacity: 0.7; }
+
+  .line {
+    display: flex;
+    align-items: baseline;
+    gap: var(--s2);
+    min-width: 0;
+  }
+
   .t {
     font-size: var(--t-sm);
     white-space: nowrap;
@@ -1079,6 +1410,17 @@
     gap: 0;
   }
   .scroller.horizontal.rtl { direction: rtl; }
+  /* A spread: two pages in one row with the gutter on the centre line. The seam is a page edge,
+     not a divider — nothing to grab. */
+  .pair {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 0;
+    width: 100%;
+  }
+  .pair .page { width: 50%; min-width: 0; }
+
   .page {
     position: relative;
     flex: none;
@@ -1107,16 +1449,30 @@
   img:not([src]) { visibility: hidden; }
   /* object-fit cannot resize an auto-sized image, and width/height are not valid values.
      Give each fit actual dimensions. Height may pan horizontally; Whole page never clips. */
-  /* Height fit: a tall page is wider than the screen, so the slot must start at the left edge and
-     pan. `min-width: 100%` plus `justify-content: safe center` centred that overflow and clipped both
-     sides, which is the "weird cropping" this fit had. */
+  /* Height fit: the slot is the surface, and the page sits in it by its auto margins — centred when
+     the fitted page is narrower than the window, flush left when it is wider, because there is no
+     free space to split and the overflow has to be reachable by panning. `justify-content: center`
+     could not do both: it centres an overflowing page too, which puts its left edge out of reach. */
   .scroller[data-fit='height'] .page {
-    min-width: 0;
-    width: max-content;
+    min-width: 100%;
+    width: 100%;
     min-height: calc(var(--reader-height) * var(--page-scale));
     justify-content: flex-start;
   }
-  .scroller[data-fit='height'] img { width: auto; height: calc(var(--reader-height) * var(--page-scale)); }
+  .scroller[data-fit='height'] img {
+    width: auto;
+    height: calc(var(--reader-height) * var(--page-scale));
+    margin-inline: auto;
+  }
+  /* Height fit means one page per screen, so a page starts at the top of the surface instead of
+     wherever the swipe happened to stop. Snapping is the difference between "Height" and "Width
+     with taller pages" — without it every page landed half-way and the reader had to trim up. */
+  .scroller[data-fit='height']:not(.horizontal) {
+    scroll-snap-type: y mandatory;
+  }
+  .scroller[data-fit='height'] .page {
+    scroll-snap-align: start;
+  }
   /* Whole page: the slot is the image. Forcing a full-viewport min-height made every page that was
      limited by *width* (a portrait page on a landscape screen) sit in a band of empty surface above
      and below — which is what "excessive top and bottom margin" was. The image's max-width and
@@ -1129,9 +1485,12 @@
   /* Measured on a 1320x2868 screenshot: the page filled the width (no side bands) and its own aspect
      left 14 % of the height unused — but split 75 px above and 323 px below, i.e. the page sat at the
      top with all the slack under it. In whole-page mode the page is centred in the reading surface
-     instead, so what cannot be filled is evenly around it rather than dumped at the bottom. */
+     instead, so what cannot be filled is evenly around it rather than dumped at the bottom.
+     `safe` matters: centring overflowing content (a long list of pages, or one page taller than the
+     surface) pushed the first page up by 75 px so its top was clipped and scrolled out of reach.
+     Safe centring centres only what fits and falls back to the start when it does not. */
   .scroller[data-fit='contain'] {
-    justify-content: center;
+    justify-content: safe center;
   }
   .scroller[data-fit='contain'] img {
     width: auto;
@@ -1212,8 +1571,11 @@
   }
 
   .turn .btn {
+    /* A glyph has no width of its own: the button keeps the 44px tap target it had as a pill. */
+    width: 44px;
+    min-width: 44px;
     min-height: 44px;
-    padding: 0 var(--s2);
+    padding: 0;
     font-size: var(--t-sm);
     justify-content: center;
     color: var(--text-1);
@@ -1295,6 +1657,13 @@
     font-size: var(--t-md);
   }
 
+  .hintline {
+    display: block;
+    margin-top: 2px;
+    font-size: var(--t-xs);
+    color: var(--text-3);
+  }
+
   .hint {
     margin: 0;
     font-size: var(--t-xs);
@@ -1307,18 +1676,36 @@
     border-color: var(--line);
   }
 
-  /* A page that failed to be produced keeps its box and explains itself. */
-  .page[data-note]::after {
-    content: attr(data-note);
+  /* A page that failed to be produced keeps its box and explains itself, with a control. */
+  .pageerror {
+    position: absolute;
+    inset: auto 0 0 0;
+    top: 50%;
+    transform: translateY(-50%);
+    display: grid;
+    justify-items: center;
+    gap: var(--s2);
+    max-width: 100%;
+    margin: 0 auto;
+    padding: var(--s3);
+    color: var(--text-2);
+    font-size: var(--t-sm);
+    text-align: center;
+  }
+  .pageerror p {
+    margin: 0;
+    max-width: 32ch;
+  }
+
+  /* A page box that is still fetching says so, quietly, in the middle of the space it reserves. */
+  .pageloading {
     position: absolute;
     top: 50%;
     left: 50%;
     transform: translate(-50%, -50%);
-    max-width: 32ch;
-    padding: var(--s3);
+    margin: 0;
     color: var(--text-3);
     font-size: var(--t-sm);
-    text-align: center;
   }
 
   .missing {

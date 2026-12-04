@@ -34,7 +34,11 @@
 
   --text-1: #e8e8f0;
   --text-2: #a8a8b8;
-  --text-3: #6f6f7e;
+  /* Measured on the built app: #6f6f7e was 3.90:1 on the page, 3.68:1 on a surface and 3.46:1 on
+     surface-2 — under AA for every quiet label in the app (65 of them on one screen). #85858f is
+     5.27 / 4.98 / 4.68:1, still a clear tier under --text-2, and clears AA on the lightest dark
+     surface as well as on the OLED palette. */
+  --text-3: #85858f;
 
   --accent: #7aa2ff;
   /* Text that has to read on a surface rather than on an accent fill. Same hue,
@@ -292,6 +296,24 @@ button {
   background: var(--surface-2);
 }
 
+/* A press, on the app’s own two numbers: 0.985 for a seat with words in it, 0.94 for a glyph.
+   Both were already here (SeriesActions “.act”, the header and collapse floats) — this row had
+   only a hover, so on a touchscreen it answered nothing at all. `transform` cannot reflow the row. */
+.btn:active {
+  transform: scale(0.985);
+}
+
+.btn.icon:active {
+  transform: scale(0.94);
+}
+
+/* The bar, the tablet rail and the desktop sidebar are one seat drawn three ways, so the press is
+   one rule: `.item` is that seat in all three (BottomBar, AppShell). Split rules here are how the
+   three drifted apart before. */
+:root .item:active {
+  transform: scale(0.94);
+}
+
 .btn:disabled {
   opacity: 0.5;
   cursor: default;
@@ -328,6 +350,17 @@ button {
   width: 36px;
   min-width: 36px;
   justify-content: center;
+  position: relative;
+}
+
+/* 38 px of seat, 44 px of reach. The overlay is measured from the padding box, so 4 px past it plus
+   the 1 px border is 44 px of thumb — exactly touching the neighbour an 8 px gutter away and never
+   overlapping it. The drawing is untouched, which is what keeps a bar the owner tuned from moving. */
+.btn.icon::after {
+  content: "";
+  position: absolute;
+  inset: -4px;
+  border-radius: inherit;
 }
 
 /* An icon button's glyph is a stroke, never a fill: an unstyled <path> paints solid black in a
@@ -363,9 +396,46 @@ button {
   white-space: nowrap;
 }
 
+/* The chip is 30 px of ink; the target is bigger than the ink.
+   A row of chips is 8 px apart, so the invisible overlay reaches 4 px past the padding box — 36 px
+   of thumb, still inside the gutter and never overlapping a neighbour. Nothing on screen moves. */
+.chip { position: relative; }
+.chip::after {
+  content: "";
+  position: absolute;
+  inset: -4px;
+  border-radius: inherit;
+}
+
 .chip:hover {
   border-color: var(--line-strong);
   color: var(--text-1);
+}
+
+/* A chip is a seat with words in it: the text number, not the glyph one. One rule, because every
+   chip in the app is this class (Settings, Search, Appearance, Sync). */
+.chip:active {
+  transform: scale(0.985);
+}
+
+/* The view switcher (Rows / Grid / Cards / Below) is the same kind of seat — icon plus word — so it
+   takes the same number, and it lives here so the rule outlives the component's own restyle. */
+:root .opt:active {
+  transform: scale(0.985);
+}
+
+/* Seats on the settings pages: the reorder arrows and the section pager are glyph buttons at 44 px,
+   so they take the glyph number like every other glyph seat. */
+:root .orderbtn:active,
+:root .navbtn:active {
+  transform: scale(0.94);
+}
+
+/* A door row is a row, not a seat. Scaling a 688 px row is layout motion rather than feedback, so
+   it answers with the surface it already uses for hover — which on a touchscreen is the only
+   feedback it can give, because hover never fires there. */
+:root .row.door:active {
+  background: var(--surface-2);
 }
 
 .chip.on {
@@ -489,9 +559,24 @@ button.ghost:disabled {
 }
 
 .view {
-  padding-left: var(--pad-x) !important;
-  padding-right: var(--pad-x) !important;
+  /**
+   * The gutter this view actually uses, as one number both the view and its sticky header read.
+   *
+   * The header below cancels the view's inline padding to reach the edge of the screen and gives the
+   * same amount back as its own padding. When the two disagreed the header hung past the edge: a
+   * series page capped its own gutter at 8 px while the header cancelled 16 px, so the bar was 456 px
+   * wide in a 440 px window and the whole page could be dragged 8 px sideways — on a phone, that is
+   * "I can horizontally scroll".
+   */
+  --view-pad-x: var(--pad-x);
+  padding-left: var(--view-pad-x) !important;
+  padding-right: var(--view-pad-x) !important;
   padding-top: var(--pad-y) !important;
+  /* A capped view centres in the space it is given. Each screen keeps its own max-width, but on a
+     wide window the cap used to sit at x=0 and leave every spare pixel on the right — 240 px on the
+     library, 340 on a source, 720 on settings at 1440, 500 on a source at 1600. Below the cap the
+     margin is zero, so the phone layout is byte-identical. */
+  margin-inline: auto;
 }
 
 /* -------------------------------------------------------------------------
@@ -513,15 +598,16 @@ button.ghost:disabled {
  *   no bar at all.
  * ------------------------------------------------------------------------- */
 :root .view > header,
-:root .view > .pin {
+:root .view > .pin,
+:root .view > .sheet > .pin {
   position: sticky;
   top: 0;
   z-index: 30;
   margin-top: calc(-1 * var(--pad-y));
-  margin-left: calc(-1 * var(--pad-x));
-  margin-right: calc(-1 * var(--pad-x));
-  padding-left: var(--pad-x);
-  padding-right: var(--pad-x);
+  margin-left: calc(-1 * var(--view-pad-x));
+  margin-right: calc(-1 * var(--view-pad-x));
+  padding-left: var(--view-pad-x);
+  padding-right: var(--view-pad-x);
   padding-top: calc(var(--safe-t) + var(--pad-y));
   background: var(--bg);
   box-shadow: none;

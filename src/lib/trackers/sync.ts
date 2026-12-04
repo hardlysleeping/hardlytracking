@@ -28,6 +28,49 @@ export function registerTracker(adapter: TrackerSet[TrackerService]): void {
   trackers[adapter.service] = adapter;
 }
 
+/** Is this service ready to answer right now? */
+export function isTrackerConnected(service: TrackerService): boolean {
+  return trackers[service] !== undefined;
+}
+
+/**
+ * Make sure a stored account has an adapter registered, and say whether it does.
+ *
+ * The launch path registers Kitsu after the library opens, so a series page that is already on
+ * screen can beat it by a moment. Asking here closes that gap without every caller knowing which
+ * service needs which import.
+ */
+export async function ensureTracker(store: LibraryStore, service: TrackerService): Promise<boolean> {
+  if (trackers[service] !== undefined) return true;
+  const account = await store.getTrackerAccount(service);
+  if (account === undefined) return false;
+  if (service === "kitsu") {
+    const { registerKitsu } = await import("./kitsu");
+    return registerKitsu(store);
+  }
+  return false;
+}
+
+/**
+ * Stop talking to a service, without touching anything already downloaded or read.
+ *
+ * Disconnecting is a settings action, so it has to take effect now rather than at the next launch:
+ * an adapter left registered would keep receiving read marks from a list the reader just removed.
+ */
+export function unregisterTracker(service: TrackerService): void {
+  delete trackers[service];
+}
+
+/**
+ * "Sync now" — every owed push, the backoff ladder ignored because the reader asked.
+ *
+ * Lives here rather than in the panel so the panel never builds a host of its own and the shared
+ * `trackers` set stays the only place an adapter can be reached from.
+ */
+export function syncTrackersNow(store: LibraryStore, options: { now?: () => number } = {}): Promise<{ flushed: number; failed: number }> {
+  return flushPending({ store, trackers, ...(options.now === undefined ? {} : { now: options.now }) }, { force: true });
+}
+
 export interface TrackerSync {
   /** "Sync trackers now": every owed push, the backoff ladder ignored because the user asked. */
   syncAll(): Promise<{ flushed: number; failed: number }>;

@@ -29,6 +29,7 @@ import { createWebdavProvider } from "./webdav";
 import { webdavEnabled, webdavSettings } from "../lib/webdav";
 import { ensurePinnedRepo } from "../lib/extensions/pinned-repo";
 import { portableRow, startPortable, type PortableInstallInput } from "../lib/extensions/portable-install";
+import { portableConfig, portableCoversKind } from "../lib/extensions/portable-config";
 import { createPortableProvider } from "../lib/extensions/portable-provider";
 
 export interface LibraryProfile {
@@ -243,6 +244,41 @@ export async function openLibraryProfile(options: OpenProfileOptions = {}): Prom
       for (let at = providers.length - 1; at >= 0; at--) {
         if (providers[at].kind === "komga") providers.splice(at, 1);
       }
+      // An installed portable Komga package *is* the Komga provider now: the native one would list
+      // every server a second time. It is restarted rather than probed, because its servers and
+      // login arrive on `load` — saving an address has to take effect now, not after a relaunch.
+      const installed = await store.listExtensions();
+      if (portableCoversKind(installed, "komga")) {
+        const notes: string[] = [];
+        for (const row of installed) {
+          if (row.portable?.kind !== "komga" || row.enabled === false) continue;
+          const live = registry.portable.get(row.packageId);
+          if (live !== undefined) {
+            const at = providers.indexOf(live.provider);
+            if (at >= 0) providers.splice(at, 1);
+            live.runtime.close?.();
+            registry.portable.delete(row.packageId);
+          }
+          try {
+            const started = await startPortable({ id: row.packageId, kind: "komga" }, row.portable.source, portableConfig("komga"));
+            const provider = createPortableProvider({
+              kind: "komga",
+              packageId: row.packageId,
+              ownsProgress: false,
+              runtime: started.runtime,
+            });
+            providers.push(provider);
+            registry.portable.set(row.packageId, { provider, runtime: started.runtime });
+            const libraries = started.sources.filter((source) => !source.id.endsWith(":all"));
+            if (libraries.length === 0) {
+              notes.push(`${row.name ?? row.packageId}: signed in, but no libraries are visible to that user`);
+            }
+          } catch (error) {
+            notes.push(`${row.name ?? row.packageId}: ${error instanceof Error ? error.message : String(error)}`);
+          }
+        }
+        return notes.length === 0 ? null : notes.join("\n");
+      }
       const warnings: string[] = [];
       for (const server of activeKomgaServers()) {
         const provider = createKomgaProvider({
@@ -288,7 +324,19 @@ export async function openLibraryProfile(options: OpenProfileOptions = {}): Prom
       }
     },
     async attachDalvik(baseUrl: string): Promise<string | null> {
-      const next = await openDalvik(config, baseUrl, listExtensions);
+      // Asked more than once on purpose. The host was started by this app moments ago, and the probe
+      // carries a 4 s clock: while the main thread is still opening the library — a first launch with
+      // a large one holds it for seconds — the answer is ready but the clock wins, plugin-http
+      // cancels the request, and a healthy host was reported as missing ("Request cancelled", or
+      // "undefined" when the bridge rejected with a bare string). Two more attempts after the shell
+      // has painted tell a busy host from an absent one; a port with nothing on it refuses the
+      // connection in milliseconds, so this costs a dead host nothing but two quick calls.
+      let next = await openDalvik(config, baseUrl, listExtensions);
+      for (const wait of [2_000, 5_000]) {
+        if (next.dalvik !== null) break;
+        await new Promise((resolve) => setTimeout(resolve, wait));
+        next = await openDalvik(config, baseUrl, listExtensions);
+      }
       const at = providers.findIndex((provider) => provider.kind === "dalvik");
       if (at >= 0) providers.splice(at, 1);
       if (next.provider !== null) providers.push(next.provider);
@@ -349,7 +397,7 @@ export async function openLibraryProfile(options: OpenProfileOptions = {}): Prom
     async installPortable(input): Promise<InstalledExtension> {
       // Start first: a package that throws on load or answers no sources must not overwrite a working
       // install with a row that can never produce one.
-      const started = await startPortable(input.manifest, input.source);
+      const started = await startPortable(input.manifest, input.source, portableConfig(input.manifest.kind));
       const row = await portableRow(
         {
           manifest: input.manifest,
@@ -400,7 +448,11 @@ export async function openLibraryProfile(options: OpenProfileOptions = {}): Prom
           return;
         }
         if (live !== undefined) return;
-        const started = await startPortable({ id: portableRow.packageId, kind: portableRow.portable.kind }, portableRow.portable.source);
+        const started = await startPortable(
+          { id: portableRow.packageId, kind: portableRow.portable.kind },
+          portableRow.portable.source,
+          portableConfig(portableRow.portable.kind),
+        );
         const provider = createPortableProvider({
           kind: portableRow.portable.kind,
           packageId: portableRow.packageId,

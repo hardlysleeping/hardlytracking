@@ -21,11 +21,13 @@
   import { downloads } from "../state/downloads.svelte";
   import { viewStateKey } from "../lib/history";
   import CategoryRail from "../components/CategoryRail.svelte";
+  import Reader from "./Reader.svelte";
+  import { readerPane } from "../state/reader-pane.svelte";
   import SeriesGrid from "../components/SeriesGrid.svelte";
   import BrowseDisplay from "../components/BrowseDisplay.svelte";
   import { cleanOrder, orderAfterMove } from "../lib/library/order";
   import { applyCollection, collectionState, hiddenBy, selectAll } from "../lib/library/selection";
-  import { BADGE_KINDS, DEFAULT_BADGES, PRESET_BADGES, badgeList, type Badge } from "../lib/library/badges";
+  import { BADGE_KINDS, DEFAULT_BADGES, badgeList, type Badge } from "../lib/library/badges";
   import Sheet from "../components/Sheet.svelte";
   import LibraryHeader from "../components/LibraryHeader.svelte";
   import LibrarySettingsPanel from "../components/LibrarySettingsPanel.svelte";
@@ -44,7 +46,17 @@
   import { visibleCategories } from "../lib/categories";
   import { contextOf, sourceKeyOf, visibleRows } from "../lib/marks";
   import { sourceMarks } from "../state/source-marks.svelte";
-  import { coverWidth, libraryLayout } from "../lib/layout-modes";
+  import {
+    DEFAULT_SERIES_SHARE,
+    DEFAULT_SHELF_SHARE3,
+    DEFAULT_SPLIT_RATIO,
+    MIN_DETAIL_WIDTH,
+    MIN_READER_WIDTH,
+    MIN_SHELF_WIDTH,
+    coverWidth,
+    libraryLayout,
+  } from "../lib/layout-modes";
+  import { seriesShareAt, shelfShareAt, splitRatioAt } from "../lib/pane-drag";
   import { viewport } from "../lib/layout.svelte";
   import { emptyFacts, runQuery, type QueryFacts } from "../lib/library/query";
   import { EMPTY_FILTER, activeChips, countActive, isEmptyFilter, mergeFilter, withoutChip } from "../lib/library/filter";
@@ -170,6 +182,9 @@
   /** The change a "these would be hidden" sheet was already answered for. */
   let hiddenAcknowledged = $state<string | null>(null);
   let busy = $state<string | null>(null);
+  /** The Remove button's second tap: a bulk delete is never one tap. */
+  let confirmingRemove = $state(false);
+  let removeError = $state<string | null>(null);
 
   // ---- the shape of this screen, and the pane that belongs to it -----------------------------
   //
@@ -179,6 +194,11 @@
 
   /** The title in the detail pane, on a screen wide enough for one. */
   let picked = $state<string | null>(null);
+  /** The series/chapter share while its seam is being dragged; committed on release. */
+  let dragShare = $state<number | null>(null);
+  /** The shelf's share of the three-pane slack while its seam is being dragged. */
+  let dragRatio3 = $state<number | null>(null);
+
   /** The split ratio while the divider is being dragged; committed to `settings` on release. */
   let dragRatio = $state<number | null>(null);
   /** The `⋯` sheet: refresh, select, categories, settings, statistics. */
@@ -347,8 +367,47 @@
       collectionCount: shownCategories.length,
       pinnedCount: shownCategories.filter((category) => category.pinned).length,
       splitRatio: dragRatio ?? settings.splitRatio,
+      splitRatio3: dragRatio3 ?? settings.splitRatio3,
+      detailShare: dragShare ?? settings.detailShare,
+      pane: settings.libraryPane,
     }),
   );
+
+  /**
+   * A chapter open beside the shelf, and whether it is drawn as a two-page spread.
+   *
+   * The spread is the reader's `Two pages` mode: the gutter belongs in the middle of the reading
+   * surface, which in a pane means the two panes together — so the shelf steps aside and the
+   * divider stops being a handle. The shelf is hidden, never unmounted: coming back to it is a
+   * toggle, not a walk through the library again.
+   */
+  const openChapter = $derived(readerPane.open);
+  // This screen can always draw an opened chapter — as the detail pane in a split, or as the whole
+  // page in one column — so it says so, and "Read" hands the chapter to the pane here rather than
+  // to the reader screen. Browse and Source share the same tap and can draw neither.
+  $effect(() => readerPane.showsPane());
+  const chapterOpen = $derived(openChapter !== null);
+  /**
+   * Two pages with two panes: the shelf steps aside and the gutter falls where the divider was.
+   * With three panes the series column stays, so the spread is drawn inside the reading column.
+   */
+  const spread = $derived(chapterOpen && settings.readerMode === "duo" && layout.thirdWidth === 0);
+  /** One-pane mode has no second column, so reading takes the shelf's place entirely. */
+  const solo = $derived(chapterOpen && layout.mode === "single");
+  /**
+   * Three panes with the reader open: the reading column is drawn outside the page, so the band,
+   * the field and the tab row can only ever occupy the two columns beside it. It is not a column
+   * of the library page; it is the reader, and the reader has always been the whole screen.
+   */
+  const thirds = $derived(layout.thirdWidth > 0 && initialTab !== "updates" && initialTab !== "downloads");
+  /**
+   * The reader is the page here: one pane reading, or a spread that has taken both.
+   *
+   * The library's own chrome belongs to the shelf. Above a reading surface it was only an offset —
+   * a 100dvh reader starting 150 px down the page is a reader with its bottom off screen, and a
+   * sticky panel inside a scrolling document is what scrolls raggedly.
+   */
+  const readingPage = $derived(solo || spread);
 
   /** Auto is the device class's density, Custom is the slider, a preset wins over both. */
   const cover = $derived(coverWidth(settings.libraryDensity, layout.device, settings.coverSize));
@@ -376,18 +435,21 @@
     lastRead: Map<string, number>;
     status: Map<string, string>;
     lastUpdated: Map<string, number>;
+    /** Series bound to a tracker. A tracker row is not a source mapping — it is a list entry. */
+    tracked: Set<string>;
   }>({
     unread: new Map(),
     total: new Map(),
     lastRead: new Map(),
     status: new Map(),
     lastUpdated: new Map(),
+    tracked: new Set(),
   });
 
   async function recount(): Promise<void> {
     const store = library.profile?.store;
     if (store === undefined) return;
-    const [chapters, prefs, positions, mappings] = await Promise.all([
+    const [chapters, prefs, positions, mappings, trackerRows] = await Promise.all([
       store.listAllChapters(),
       store.listPrefs(),
       store.listPositions(),
@@ -395,8 +457,10 @@
       // Read here, in the same pass as the counts, so hiding a Suwayomi source works like hiding a
       // dalvik one instead of silently doing nothing.
       store.listMappings(),
+      // The Tracked filter asks about tracker bindings, which only this store knows.
+      store.listTrackers(),
     ]);
-    bookSizes = new Map((await store.listBooks()).map((book) => [book.seriesId, book.bytes]));
+    bookSizes = new Map((await store.listBookMetadata()).map((book) => [book.seriesId, book.bytes]));
     // The whole mapping, not just the source id: a migrated title is governed by the source it
     // reads from now, and only the mapping knows which one that is.
     mappedSource = new Map(mappings.map((row) => [row.seriesId, { provider: row.provider, sourceId: row.sourceId }]));
@@ -417,6 +481,7 @@
       unread,
       total,
       lastUpdated,
+      tracked: new Set(trackerRows.map((row) => row.seriesId)),
       lastRead: new Map(positions.map((row, index) => [row.seriesId, positions.length - index])),
       status: new Map(
         library.library.filter((row) => row.status !== undefined).map((row) => [row.id, row.status as string]),
@@ -447,6 +512,7 @@
     status: counts.status,
     downloaded,
     lastUpdated: counts.lastUpdated,
+    tracked: counts.tracked,
     // New since the Updates screen was last opened — the mark, not a date, so opening it clears
     // the badge for exactly the titles it showed.
     newUpdates: new Set(
@@ -560,21 +626,6 @@
 
   const sortLabel = $derived(SORT_OPTIONS.find((option) => option.key === sortSpec.key)?.label ?? "Title");
 
-  /** Three named presets: a size and the badges that belong with it, written together. */
-  const DENSITY_PRESETS = [
-    { name: "comfortable", label: "Comfortable", cover: 132 },
-    { name: "compact", label: "Compact", cover: 96 },
-    { name: "large", label: "Large", cover: 180 },
-  ] as const;
-
-  function applyPreset(preset: (typeof DENSITY_PRESETS)[number]): void {
-    settings.set("coverSize", preset.cover);
-    // The slider's value is what draws, so a preset has to move it — and "manual" is the setting
-    // that says the slider is in charge.
-    settings.set("libraryDensity", "manual");
-    settings.set("badgeSet", { ...PRESET_BADGES[preset.name] });
-  }
-
   /** Applying a sort writes only the collection it was applied to. */
   function setSort(spec: SortSpec): void {
     settings.set("sortByCollection", { ...settings.sortByCollection, [selected ?? "all"]: spec });
@@ -645,22 +696,109 @@
     go(pathTo("series", row.id));
   }
 
-  /** Drag the divider: the ratio is live while dragging, and remembered when the pointer lifts. */
+  /**
+   * Drag the shelf's seam.
+   *
+   * Two panes drag a share of the window; three drag a share of the *slack* — the room left once
+   * each column has its floor — because that is what the layout divides. The handle follows the
+   * pointer in both, and neither can push a column under its minimum.
+   */
   function startDrag(event: PointerEvent): void {
     if (panes === null) return;
     const handle = event.currentTarget as HTMLElement;
     const box = panes.getBoundingClientRect();
     handle.setPointerCapture(event.pointerId);
+    const minGrid = MIN_SHELF_WIDTH;
+    const three = layout.thirdWidth > 0;
+    /*
+     * The room the layout divides, which is not the box this handle sits in any more: with three
+     * panes the reading column is drawn beside the page, so the handle's box ends where the reader
+     * begins and subtracting three floors from it asked for more room than the box holds. The sum
+     * of the columns is the width the shares are actually a share of.
+     */
+    const space = layout.gridWidth + layout.detailWidth + layout.thirdWidth;
+    const slack = space - minGrid - MIN_DETAIL_WIDTH - MIN_READER_WIDTH;
     const move = (moveEvent: PointerEvent) => {
       if (box.width === 0) return;
-      dragRatio = Math.min(0.75, Math.max(0.45, (moveEvent.clientX - box.left) / box.width));
+      if (three) {
+        dragRatio3 = shelfShareAt(moveEvent.clientX, {
+          box,
+          minGrid,
+          slack,
+          fallback: settings.splitRatio3,
+        });
+        return;
+      }
+      dragRatio = splitRatioAt(moveEvent.clientX, {
+        box,
+        minGrid,
+        minDetail: MIN_DETAIL_WIDTH,
+        fallback: settings.splitRatio,
+      });
     };
     const done = () => {
       handle.removeEventListener("pointermove", move);
       handle.removeEventListener("pointerup", done);
       handle.removeEventListener("pointercancel", done);
       if (dragRatio !== null) settings.set("splitRatio", dragRatio);
+      if (dragRatio3 !== null) settings.set("splitRatio3", dragRatio3);
       dragRatio = null;
+      dragRatio3 = null;
+    };
+    handle.addEventListener("pointermove", move);
+    handle.addEventListener("pointerup", done);
+    handle.addEventListener("pointercancel", done);
+  }
+
+  /**
+   * Put a seam back where it started.
+   *
+   * A drag is easy to overdo and hard to undo by hand: the pane it shrank is the one holding the
+   * handle, so there is no way to drag it back from inside. Double-clicking the handle is the way
+   * out, and it restores the documented default (`DEFAULT_SPLIT_RATIO` and friends) rather than
+   * whatever the layout happened to pick for this window — those are two different numbers once the
+   * window is narrow enough to clamp.
+   */
+  function resetDrag(): void {
+    if (layout.thirdWidth > 0) settings.set("splitRatio3", DEFAULT_SHELF_SHARE3);
+    else settings.set("splitRatio", DEFAULT_SPLIT_RATIO);
+  }
+
+  function resetShare(): void {
+    settings.set("detailShare", DEFAULT_SERIES_SHARE);
+  }
+
+  /**
+   * The seam between the series and the chapter.
+   *
+   * The same arithmetic as the shelf's handle, measured against the space the two right-hand
+   * columns share: the series' floor at one end, the reading column's at the other.
+   */
+  function startShareDrag(event: PointerEvent): void {
+    if (panes === null) return;
+    const handle = event.currentTarget as HTMLElement;
+    const box = panes.getBoundingClientRect();
+    handle.setPointerCapture(event.pointerId);
+    // Measured against the slack the two columns share, not their total width: their floors are
+    // already spoken for, so a pointer past them must not be able to ask for a sliver.
+    const space = layout.gridWidth + layout.detailWidth + layout.thirdWidth;
+    const slack = space - layout.gridWidth - MIN_DETAIL_WIDTH - MIN_READER_WIDTH;
+    const move = (moveEvent: PointerEvent) => {
+      dragShare = seriesShareAt(moveEvent.clientX, {
+        box,
+        gridWidth: layout.gridWidth,
+        minGrid: layout.gridWidth,
+        minDetail: MIN_DETAIL_WIDTH,
+        slack,
+        fallback: settings.detailShare,
+      });
+    };
+    const done = () => {
+      handle.removeEventListener("pointermove", move);
+      handle.removeEventListener("pointerup", done);
+      handle.removeEventListener("pointercancel", done);
+      if (dragShare !== null) settings.set("detailShare", dragShare);
+      dragShare = null;
     };
     handle.addEventListener("pointermove", move);
     handle.addEventListener("pointerup", done);
@@ -811,6 +949,8 @@
 
   async function bulkRemove(): Promise<void> {
     if (selection === null) return;
+    confirmingRemove = false;
+    removeError = null;
     busy = "Removing…";
     try {
       for (const seriesId of selection) {
@@ -820,13 +960,17 @@
       await library.refreshLibrary();
       await recount();
       selection = null;
+    } catch (problem) {
+      // A throw mid-loop left the rest of the selection in the library with nothing said about it.
+      removeError = `Stopped removing: ${problem instanceof Error ? problem.message : String(problem)}`;
     } finally {
       busy = null;
     }
   }
 </script>
 
-<section class="view">
+<section class="view" class:split={layout.mode === "split"} class:thirds class:reading={readingPage}>
+  <div class="sheet">
   <div class="pin">
   {#if initialTab !== "titles"}<PageMenu title="Library" current="library" />{:else}
   <LibraryHeader
@@ -877,10 +1021,6 @@
     <p class="offline" role="status">{OFFLINE_NOTE}</p>
   {/if}
 
-  <!-- The pin is a seat in the band, beside the eye and the lock. Only the curtain moves it, and
-       then it goes to the top bar (see LibraryHeader). -->
-  <LibraryBand />
-
   <div class="body">
     {#if layout.categoryNav.mode === "sidebar"}
       <aside class="collections" style:width={`${layout.sidebarWidth}px`} aria-label="Collections">
@@ -899,11 +1039,43 @@
           </button>
         {/each}
         <button class="crow more" onclick={() => (categoriesOpen = true)}>Categories…</button>
+        <!-- One and two panes, stacked at the foot of the rail: the swap is a shape, and two buttons
+             that sit on top of each other read as one choice rather than two settings. -->
+        <div class="panemenu" role="group" aria-label="Library panes">
+          <button
+            class="pane"
+            class:on={settings.libraryPane === "single"}
+            aria-pressed={settings.libraryPane === "single"}
+            title="One pane"
+            onclick={() => settings.set("libraryPane", "single")}
+          >1</button>
+          <button
+            class="pane"
+            class:on={settings.libraryPane === "split"}
+            aria-pressed={settings.libraryPane === "split"}
+            title="Two panes"
+            onclick={() => settings.set("libraryPane", "split")}
+          >2</button>
+          <button
+            class="pane"
+            class:on={settings.libraryPane === "three"}
+            aria-pressed={settings.libraryPane === "three"}
+            title="Three panes"
+            onclick={() => settings.set("libraryPane", "three")}
+          >3</button>
+        </div>
       </aside>
     {/if}
 
-    <div class="panes" bind:this={panes}>
+    <div class="panes" class:spread class:solo bind:this={panes}>
       <div class="column">
+        <!--
+          The pin is a seat in the band, beside the eye and the lock. Only the curtain moves it, and
+          then it goes to the top bar (see LibraryHeader). The band belongs to the shelf — it says
+          what the shelf shows — so it is drawn inside the shelf's column and stops at its seam
+          instead of running across the series pane beside it.
+        -->
+        <LibraryBand />
         {#if library.library.length > 0}
         {#if layout.categoryNav.mode !== "sidebar"}
         <CollectionTabs
@@ -996,7 +1168,6 @@
             series={rows}
             view={settings.libraryView}
             cover={cover}
-            columns={settings.browseColumns}
     titlePlacement={settings.browseTitle}
     rowStyle={settings.rowStyle}
             sizes={fileSizes}
@@ -1024,14 +1195,43 @@
           role="separator"
           aria-orientation="vertical"
           aria-label="Resize the detail pane"
+          title="Drag to resize · double-click to reset"
           onpointerdown={startDrag}
+          ondblclick={resetDrag}
         ></div>
-        <aside class="detail" style:width={`${layout.detailWidth}px`} aria-label="Selected series">
-          {#if pickedRow !== null}
-            <SeriesPage seriesId={pickedRow.id} embedded />
+
+        <!-- The second column: the series page, or the chapter when two panes are a reader. -->
+        <aside
+          class="detail"
+          class:reading={openChapter !== null && layout.thirdWidth === 0}
+          style:width={`${layout.detailWidth}px`}
+          aria-label={openChapter !== null && layout.thirdWidth === 0 ? "Reader" : "Selected series"}
+        >
+          {#if openChapter !== null && layout.thirdWidth === 0}
+            <Reader
+              pane
+              seriesId={openChapter.seriesId}
+              chapterId={openChapter.chapterId}
+              onclose={() => readerPane.close()}
+              onnavigate={(id) => readerPane.replace(id)}
+            />
+          {:else if pickedRow !== null}
+            <SeriesPage seriesId={pickedRow.id} embedded onlibrarychange={() => void recount()} />
           {:else}
             <p class="hint">Pick a title to see it here. The shelf keeps its place.</p>
           {/if}
+        </aside>
+
+      {:else if openChapter !== null}
+        <!-- One column, reading: the shelf gives its place to the page and comes back on close. -->
+        <aside class="detail reading" style:width="100%" aria-label="Reader">
+          <Reader
+            pane
+            seriesId={openChapter.seriesId}
+            chapterId={openChapter.chapterId}
+            onclose={() => readerPane.close()}
+            onnavigate={(id) => readerPane.replace(id)}
+          />
         </aside>
       {/if}
     </div>
@@ -1041,15 +1241,54 @@
     <div class="selection" class:pinned={layout.selectionBar === "pinned"} role="toolbar" aria-label="Selection actions">
       <span class="n">{busy ?? `${selection.size} selected`}</span>
       <div class="sacts">
-        <button class="btn ghost" onclick={selectEverything}>Select all {rows.length}</button>
-        <button class="btn ghost" disabled={selection.size === 0} onclick={() => void bulkRead(true)}>Read</button>
-        <button class="btn ghost" disabled={selection.size === 0} onclick={() => void bulkRead(false)}>Unread</button>
-        <button class="btn ghost" disabled={selection.size === 0} onclick={() => { pendingCollections = {}; categoriesOpen = true; }}>Category</button>
-        <button class="btn danger" disabled={selection.size === 0} onclick={() => void bulkRemove()}>Remove</button>
-        <button class="btn ghost" onclick={() => (selection = null)}>Done</button>
+        {#if confirmingRemove}
+          <!-- Two taps, like every other delete: the first one asks, this one removes. -->
+          <button class="btn danger" disabled={selection.size === 0} onclick={() => void bulkRemove()}>
+            Remove {selection.size} from library
+          </button>
+          <button class="btn ghost" onclick={() => (confirmingRemove = false)}>Cancel</button>
+        {:else}
+          <button class="btn ghost" onclick={selectEverything}>Select all {rows.length}</button>
+          <button class="btn ghost" disabled={selection.size === 0} onclick={() => void bulkRead(true)}>Read</button>
+          <button class="btn ghost" disabled={selection.size === 0} onclick={() => void bulkRead(false)}>Unread</button>
+          <button class="btn ghost" disabled={selection.size === 0} onclick={() => { pendingCollections = {}; categoriesOpen = true; }}>Category</button>
+          <button class="btn danger" disabled={selection.size === 0} onclick={() => (confirmingRemove = true)}>Remove</button>
+          <button class="btn ghost" onclick={() => { selection = null; confirmingRemove = false; removeError = null; }}>Done</button>
+        {/if}
       </div>
+      {#if removeError !== null}<p class="hint" role="alert">{removeError}</p>{/if}
     </div>
   {/if}
+  {/if}
+  </div>
+
+  {#if thirds}
+    <!-- The reading column outside the page: its own seam, the top of the scroller, and the whole
+         height of the window — the same surface one-pane reading has always had. -->
+    <div class="thirdpane">
+      <div
+        class="divider"
+        role="separator"
+        aria-orientation="vertical"
+        aria-label="Resize the reading pane"
+        title="Drag to resize · double-click to reset"
+        onpointerdown={startShareDrag}
+        ondblclick={resetShare}
+      ></div>
+      <aside class="detail reading third" style:width={`${layout.thirdWidth}px`} aria-label="Reader">
+        {#if openChapter !== null}
+          <Reader
+            pane
+            seriesId={openChapter.seriesId}
+            chapterId={openChapter.chapterId}
+            onclose={() => readerPane.close()}
+            onnavigate={(id) => readerPane.replace(id)}
+          />
+        {:else}
+          <p class="hint">Pick a chapter and it opens here, beside the series.</p>
+        {/if}
+      </aside>
+    </div>
   {/if}
 </section>
 
@@ -1080,33 +1319,6 @@
 
 <Sheet open={displayOpen} title="Display" onclose={() => (displayOpen = false)}>
   <div class="rows">
-    <div class="row presets">
-      <span>Size</span>
-      <div class="presetrow">
-        {#each DENSITY_PRESETS as preset (preset.name)}
-          <button
-            class="chip"
-            class:on={cover === preset.cover && settings.libraryDensity === "manual"}
-            onclick={() => applyPreset(preset)}
-          >{preset.label}</button>
-        {/each}
-      </div>
-    </div>
-    <label class="row">
-      <span>Cover size</span>
-      <input
-        type="range"
-        min="96"
-        max="200"
-        step="4"
-        value={cover}
-        oninput={(event) => {
-          // Dragging the slider is a density choice of its own: "Custom" wins over the presets.
-          settings.set("coverSize", Number(event.currentTarget.value));
-          settings.set("libraryDensity", "manual");
-        }}
-      />
-    </label>
     <label class="row">
       <span>Show “Continue reading”</span>
       <input type="checkbox" checked={settings.showContinue} onchange={(event) => settings.set("showContinue", event.currentTarget.checked)} />
@@ -1200,7 +1412,9 @@
     margin-bottom: var(--s1);
   }
   .library-tabs { display: flex; gap: var(--s2); }
-  .library-tabs [aria-current="page"] { color: var(--accent); border-color: var(--accent); }
+  /* The label is text, so it takes the readable accent: the fill colour is #613583, which is
+     2.15:1 on the dark page. The border keeps the fill — a 1px line has no legibility of its own. */
+  .library-tabs [aria-current="page"] { color: var(--accent-text); border-color: var(--accent); }
   /* One line, in place: no dialog, no empty screen, nothing else on this page changes. */
   .offline {
     margin: 0 var(--s3) var(--s2);
@@ -1226,6 +1440,96 @@
     box-sizing: border-box;
     padding: var(--s4) var(--s4) var(--s6);
     max-width: 1200px;
+  }
+
+  /* A split uses the room it is given.
+     The 1200 px cap is a reading measure for a single column. Left on beside a detail pane it made
+     the layout and the screen disagree: `libraryLayout` divides the window's room (the shell's rail
+     and this padding already taken out), so at 1440 it believed the shelf had 657 px while the cap
+     left it 464 — and a drag clamped against the panes it could actually see could ask for a shelf
+     narrower than the floor the arithmetic had just promised. Measured: 44 px. The panes are two
+     columns of a master/detail screen, not prose; they grow with the window. */
+  .view.split {
+    max-width: none;
+  }
+
+  /* The floors, enforced by the box rather than only by the arithmetic.
+     `libraryLayout` decides the mode, and its floors are what make a split legal at all — but the
+     seam and the gap between the collections and the panes are 29 px of chrome the widths do not
+     name, so the last 29 px of a drag land inside a column instead of between them. These two lines
+     are the promise #3 makes: whatever happens to the arithmetic, neither pane is drawn under its
+     minimum, and the detail gives way instead of overflowing the row. */
+  .view.split .column {
+    min-width: 200px; /* MIN_SHELF_WIDTH */
+  }
+
+  .view.split .detail {
+    max-width: calc(100% - 217px); /* MIN_SHELF_WIDTH + the 9 px seam and its 8 px of margins */
+  }
+
+  /* Three panes: the page and the reader are two things side by side. The page keeps the padding,
+     the reader gets none of it — so the band and the search sit over the shelves and never over the
+     chapter, and the chapter starts where the window starts. */
+  .view.thirds {
+    display: flex;
+    align-items: stretch;
+    padding: 0;
+    max-width: none;
+    height: 100dvh;
+    overflow: hidden;
+  }
+  /* The page scrolls inside itself, so the reader beside it is a still column rather than a sticky
+     panel being re-composited on every wheel tick. */
+  .view.thirds .sheet {
+    flex: 1;
+    min-width: 0;
+    overflow-y: auto;
+    overscroll-behavior-y: contain;
+    box-sizing: border-box;
+    padding: var(--s4) var(--s4) var(--s6);
+  }
+  .thirdpane {
+    flex: none;
+    display: flex;
+    align-items: stretch;
+    height: 100%;
+  }
+  /* The three-pane view is already exactly one screen tall and scrolls inside itself, so its seam
+     stretches the column instead of sticking to the window. */
+  .thirdpane .divider {
+    position: static;
+    align-self: stretch;
+    height: auto;
+    max-height: none;
+  }
+  .thirdpane .detail.reading.third {
+    height: 100%;
+    max-height: none;
+    align-self: stretch;
+    position: relative;
+    top: 0;
+    box-sizing: border-box;
+  }
+
+  /* Reading in one pane (or a spread): the library's chrome belongs to the shelf, and the shelf is
+     away. The reader takes the whole frame — no header above it, no page to scroll behind it. */
+  .view.reading {
+    display: flex;
+    flex-direction: column;
+    padding: 0;
+    max-width: none;
+    height: 100dvh;
+    overflow: hidden;
+  }
+  .view.reading > .pin,
+  .view.reading :global(.bandbox) { display: none; }
+  .view.reading .body { flex: 1; min-height: 0; }
+  .view.reading .panes { height: 100%; }
+  .view.reading .detail.reading {
+    height: 100%;
+    max-height: none;
+    position: relative;
+    top: 0;
   }
 
   /* A sheet's footer: the two buttons sit at the end, Cancel first so Apply is the reach. */
@@ -1276,6 +1580,34 @@
     display: none;
   }
 
+  /* One control, not three buttons: a single frame with the answers stacked inside it, the
+     chosen one filled. The rows share a border, so it reads as a vertical menu. */
+  .panemenu {
+    display: grid;
+    gap: 0;
+    margin-top: var(--s3);
+    padding: 0;
+    border: 1px solid var(--line);
+    border-radius: var(--r2);
+    overflow: hidden;
+    background: var(--surface);
+  }
+  .panemenu .pane {
+    all: unset;
+    cursor: pointer;
+    display: grid;
+    place-items: center;
+    min-height: 28px;
+    border-radius: 0;
+    font-size: var(--t-sm);
+    font-variant-numeric: tabular-nums;
+    color: var(--text-3);
+  }
+  .panemenu .pane + .pane { border-top: 1px solid var(--line); }
+  .panemenu .pane:hover { color: var(--text-1); background: var(--surface-2); }
+  .panemenu .pane.on { color: var(--accent); background: var(--surface-2); }
+  .panemenu .pane:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+
   .crow {
     all: unset;
     cursor: pointer;
@@ -1315,7 +1647,21 @@
 
   .divider {
     flex: none;
-    align-self: stretch;
+    /*
+     * The handle is the height of the window, not the height of the shelf.
+     *
+     * It used to be `align-self: stretch` in a flex row whose tallest item is the shelf column: on a
+     * 5 000-title library that is a seam tens of thousands of pixels tall. It draws nothing below
+     * the fold, but it does two worse things — the resize cursor is live over every pixel of the
+     * document's right edge, and the box the drag measures no longer matches what the reader sees.
+     * Sticky, at the same viewport-bound height as the pane it resizes, keeps the handle where the
+     * eye and the pointer are.
+     */
+    position: sticky;
+    top: var(--s4);
+    align-self: flex-start;
+    height: calc(100dvh - var(--s4) * 2);
+    max-height: calc(100dvh - var(--s4) * 2);
     width: 9px;
     margin: 0 var(--s1);
     border-radius: var(--r-pill);
@@ -1331,6 +1677,22 @@
   }
 
   /* The pane scrolls on its own, so the shelf keeps its place while chapters are read. */
+  /* The spread: the shelf steps aside (hidden, not unmounted) and the reading surface takes both
+     columns, so the gutter falls where the divider was — and the divider is no longer a handle. */
+  .panes.spread .column,
+  .panes.solo .column { display: none; }
+  .panes.spread .divider { display: none; }
+
+  /* The third column's seam is a handle now, so it does not also draw a border there. */
+  .detail.third { border-left: none; }
+
+  .detail.reading {
+    position: relative;
+    height: calc(100dvh - var(--s4) * 2);
+    padding: 0;
+    overflow: hidden;
+  }
+
   .detail {
     flex: none;
     position: sticky;

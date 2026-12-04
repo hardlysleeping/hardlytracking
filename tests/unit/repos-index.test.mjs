@@ -7,16 +7,20 @@ import { absoluteUrl, contentWarningOf, detectRepoIndex, warningLabel } from "..
 import { parseAidokuRepo } from "../../src/lib/repos/aidoku.ts";
 import { parsePaperbackRepo } from "../../src/lib/repos/paperback.ts";
 import { parseMihonRepo } from "../../src/lib/repos/mihon.ts";
+import { parseSuwatteRepo } from "../../src/lib/repos/suwatte.ts";
 import { readRepoIndex, RepoFormatError } from "../../src/lib/repos/parse.ts";
 
 // Fixtures are the live files, not hand-written shapes:
 //   aidoku-index.min.json       https://aidoku-community.github.io/sources/index.min.json (144 sources)
 //   paperback-versioning.json   https://nicartjay.github.io/PaperbackExt/0.9/stable/versioning.json (383 sources)
+//   suwatte-sources.json        https://ld3z.github.io/suwatte-sources/sources.json (145 sources, catalogVersion 2)
 const fixture = (name) => fileURLToPath(new URL(`../fixtures/repos/${name}`, import.meta.url));
 const aidokuRaw = readFileSync(fixture("aidoku-index.min.json"), "utf8");
 const paperbackRaw = readFileSync(fixture("paperback-versioning.json"), "utf8");
+const suwatteRaw = readFileSync(fixture("suwatte-sources.json"), "utf8");
 const AIDOKU_BASE = "https://aidoku-community.github.io/sources/index.min.json";
 const PAPERBACK_BASE = "https://nicartjay.github.io/PaperbackExt/0.9/stable/";
+const SUWATTE_BASE = "https://ld3z.github.io/suwatte-sources/sources.json";
 
 test("detection reads the shape, not the URL", () => {
   // A gzipped protobuf index is the only gzipped index any of the four publishes.
@@ -25,7 +29,10 @@ test("detection reads the shape, not the URL", () => {
   assert.equal(detectRepoIndex("{\"name\":\"Keiyoushi\",\"extensionList\":{\"extensions\":[]}}"), "mihon");
   assert.equal(detectRepoIndex(aidokuRaw), "aidoku");
   assert.equal(detectRepoIndex(paperbackRaw), "paperback");
-  // Suwatte's list is a RunnerList; detected so the UI can say "not read yet" rather than "not a repo".
+  // Suwatte's catalogVersion 2 list shares `sources` with Aidoku and Paperback; `path` decides it,
+  // and before that check the live list was read as a Paperback repository.
+  assert.equal(detectRepoIndex(suwatteRaw), "suwatte");
+  // The pre-2 shape is still recognised, so the UI can name what it saw.
   assert.equal(detectRepoIndex("{\"listName\":\"x\",\"runners\":[]}"), "suwatte");
   assert.equal(detectRepoIndex(""), null);
   assert.equal(detectRepoIndex("not json at all"), null);
@@ -76,6 +83,44 @@ test("a Paperback repository parses from versioning.json and finds index.js", ()
   assert.deepEqual(ap.langs, ["en"]);
 });
 
+test("a Suwatte catalogVersion 2 list parses from the live file, .stt and assets included", () => {
+  const index = parseSuwatteRepo(JSON.parse(suwatteRaw), SUWATTE_BASE);
+  assert.equal(index.kind, "suwatte");
+  assert.equal(index.name, "ldez's Sources");
+  assert.equal(index.entries.length, 145);
+
+  const atsumaru = index.entries.find((e) => e.id === "en.ldez.atsumaru");
+  assert.ok(atsumaru, "en.ldez.atsumaru is in the live list");
+  assert.equal(atsumaru.name, "Atsumaru");
+  // `version` is a number the app compares numerically, so 1.9 must not become a string "1.9" code.
+  assert.equal(atsumaru.version, "1.9");
+  assert.equal(atsumaru.versionCode, 1.9);
+  assert.equal(atsumaru.packageUrl, "https://ld3z.github.io/suwatte-sources/sources/atsumaru.stt");
+  assert.equal(atsumaru.iconUrl, "https://ld3z.github.io/suwatte-sources/assets/atsumaru.jxl");
+  assert.equal(atsumaru.contentWarning, "NSFW", "rating 2 is the mature tier");
+  assert.equal(atsumaru.host, "jsc");
+  assert.deepEqual(atsumaru.langs, ["en"]);
+  assert.equal(atsumaru.sources.length, 1);
+  assert.equal(atsumaru.sources[0].id, "en.ldez.atsumaru", "variantId is the variant's own id");
+  assert.equal(atsumaru.sources[0].homeUrl, "https://atsu.moe");
+  // `minSupportedAppVersion` is absent from this list: nothing may invent one.
+  assert.equal(atsumaru.minHostVersion, undefined);
+
+  // A variant is its own entry, and the novel build says so through its capabilities.
+  assert.ok(index.entries.find((e) => e.id === "en.ldez.atsumaru.novels"));
+  for (const entry of index.entries) {
+    assert.ok(entry.packageUrl.endsWith(".stt"), `${entry.id} has a package URL`);
+    assert.ok(entry.iconUrl?.startsWith("https://ld3z.github.io/suwatte-sources/assets/"), `${entry.id} has an asset URL`);
+  }
+});
+
+test("a legacy Suwatte runner list is refused by name, not mis-parsed", () => {
+  assert.throws(
+    () => parseSuwatteRepo({ listName: "old", runners: [{ id: "x" }] }, "https://example.test/sources.json"),
+    /legacy Suwatte runner list/,
+  );
+});
+
 test("a Mihon index projects into the same shape without touching its parser", () => {
   const v2 = {
     name: "Keiyoushi",
@@ -111,11 +156,14 @@ test("one door: detect then parse, and a refusal names what it saw", () => {
   const aidoku = readRepoIndex(aidokuRaw, AIDOKU_BASE);
   assert.equal(aidoku.kind, "aidoku");
   assert.equal(readRepoIndex(paperbackRaw, PAPERBACK_BASE).kind, "paperback");
+  const suwatte = readRepoIndex(suwatteRaw, SUWATTE_BASE);
+  assert.equal(suwatte.kind, "suwatte");
+  assert.equal(suwatte.entries.length, 145);
 
   assert.throws(() => readRepoIndex("<html>nope</html>", AIDOKU_BASE), RepoFormatError);
   try {
     readRepoIndex("{\"listName\":\"x\",\"runners\":[]}", "https://example.test/list.json");
-    assert.fail("a Suwatte list must not parse as something else");
+    assert.fail("a legacy Suwatte list must be refused, not parsed as something else");
   } catch (error) {
     assert.ok(error instanceof RepoFormatError);
     assert.equal(error.kind, "suwatte");

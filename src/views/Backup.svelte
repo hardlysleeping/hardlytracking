@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { describeSaved, saveFile } from "../lib/files/save";
   /**
    * Backup & restore: one file out, one file in. Free, always.
    *
@@ -18,7 +19,7 @@
   import { deviceId } from "../lib/sync/device";
   import type { SyncDocument } from "../lib/sync/document";
   import { applyDocument } from "../lib/sync/apply";
-  import { outcomeSentence, summarizeImport, type ImportSummary } from "../lib/backup/report";
+  import { outcomeSentence, plural, summarizeImport, type ImportSummary } from "../lib/backup/report";
   import { readBackupFile } from "../lib/backup/read";
   import { EXPORT_FORMATS, exportDocument, type ExportKind } from "../lib/backup/export";
   import { RepositoryError } from "../lib/extensions/repository";
@@ -65,13 +66,10 @@
       const device = await deviceId(store);
       const doc = $state.snapshot(await documentFromStore(store, { device })) as SyncDocument;
       const file = await exportDocument(doc, kind, { device });
-      const url = URL.createObjectURL(new Blob([file.bytes as BlobPart], { type: file.mime }));
-      const anchor = document.createElement("a");
-      anchor.href = url;
-      anchor.download = file.filename;
-      anchor.click();
-      URL.revokeObjectURL(url);
-      notice = `${file.filename} — ${doc.series.length} series, ${doc.chapters.length} chapters, ${doc.categories.length} categories, ${doc.sessions.length} sessions`;
+      // Where the file can actually land depends on the shell: a WebView has no downloads at all,
+      // so the blob-and-anchor this used to do reported success with nothing written.
+      const saved = await saveFile(file.filename, file.bytes, file.mime);
+      notice = `${describeSaved(saved)} ${plural(doc.series.length, "series", "series")}, ${plural(doc.chapters.length, "chapter")}, ${plural(doc.categories.length, "category", "categories")}, ${plural(doc.sessions.length, "session")}.`;
     } catch (e) {
       error = e instanceof Error ? e.message : String(e);
     } finally {
@@ -128,9 +126,10 @@
       // the confirm step does not install anything, but the answer must never be stale.
       const summary = summarizeImport(doc, await store.listExtensions(), await store.listRepos());
       await library.refreshLibrary();
+      await library.reloadRepositories();
       await categories.load(store);
       applied = { doc, summary, message: outcomeSentence(summary, result) };
-      notice = `${chosen.name} — ${result.series} series, ${result.chapters} chapters, ${result.positions} positions, ${result.read} read marks.`;
+      notice = `${chosen.name} — ${plural(result.series, "series", "series")}, ${plural(result.chapters, "chapter")}, ${plural(result.progress, "progress row")}, ${plural(result.positions, "resume position")}, ${plural(result.read, "read mark")}.`;
       pending = null;
     } catch (e) {
       error = e instanceof Error ? e.message : String(e);
@@ -174,7 +173,7 @@
 
 <section class="view">
   <header class="bar">
-    <button class="btn ghost icon" aria-label="Back" onclick={() => go("/more")}>
+    <button class="btn ghost icon" aria-label="Back" onclick={() => go("/settings")}>
       <svg viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7" /></svg>
     </button>
     <h1>Backup &amp; restore</h1>
@@ -233,12 +232,12 @@
             </ul>
           {/if}
           <div class="chips" aria-label="What the file holds">
-            <span class="chip static">{pending.summary.series} series</span>
-            <span class="chip static">{pending.summary.chapters} chapters</span>
-            <span class="chip static">{pending.summary.categories} categories</span>
-            <span class="chip static">{pending.summary.sessions} sessions</span>
-            {#if pending.summary.progress > 0}<span class="chip static">{pending.summary.progress} positions</span>{/if}
-            {#if pending.summary.repos > 0}<span class="chip static">{pending.summary.repos} repositories</span>{/if}
+            <span class="chip static">{plural(pending.summary.series, "series", "series")}</span>
+            <span class="chip static">{plural(pending.summary.chapters, "chapter")}</span>
+            <span class="chip static">{plural(pending.summary.categories, "category", "categories")}</span>
+            <span class="chip static">{plural(pending.summary.sessions, "session")}</span>
+            {#if pending.summary.progress > 0}<span class="chip static">{plural(pending.summary.progress, "progress row")}</span>{/if}
+            {#if pending.summary.repos > 0}<span class="chip static">{plural(pending.summary.repos, "repository", "repositories")}</span>{/if}
           </div>
           <p>{pending.summary.sentence}</p>
 

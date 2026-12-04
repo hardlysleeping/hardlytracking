@@ -50,7 +50,15 @@ export interface PortableError {
 }
 
 export type HostToWorker =
-  | { type: "load"; protocol: number; packageId: string; source: string }
+  /**
+   * `config` is the host's answer to "where is my server and who am I there".
+   *
+   * A package has no storage, no `window` and no settings screen, so anything a source needs to
+   * reach its own server (an address, a login, whether this build has a proxy) arrives here from
+   * the app's existing settings rather than being typed into a manifest that the repository owns.
+   * It is empty for a source with no configuration.
+   */
+  | { type: "load"; protocol: number; packageId: string; source: string; config?: Record<string, unknown> }
   | { type: "call"; id: number; method: PortableMethod; args: unknown[] }
   | { type: "fetchResult"; id: number; ok: true; value: PortableFetchAnswer }
   | { type: "fetchResult"; id: number; ok: false; error: PortableError }

@@ -12,6 +12,9 @@
   import { deviceClass } from "../lib/layout-modes";
   import { go } from "../lib/nav";
   import { navHistory } from "../lib/nav-history.svelte";
+  import { rememberScroll, scrollFor } from "../lib/scroll-memory";
+  import { isWebKitShell } from "../lib/shell-scroll";
+  import { detectPlatform } from "../lib/webview";
   import { settings } from "../state/settings.svelte";
   import BottomBar from "./BottomBar.svelte";
 
@@ -33,23 +36,83 @@
    * a banner appears and the window is resized.
    */
   /**
-   * A new screen starts at the top.
+   * A screen starts where it was left; the first time it is opened, at the top.
    *
    * The scroller is one element for every destination, so its `scrollTop` used to survive a route
-   * change: leaving a long page half-way down arrived at the next one already partially scrolled, and
-   * on a page that fits it looked stuck — partly down, with no way back up, because the shell had
-   * switched the overflow off. Reset before the first paint of the new screen, not after a timer.
+   * change: leaving a long page half-way down arrived at the next one already partly scrolled, and
+   * on a page that fits it looked stuck — partly down, with no way back up. Zeroing it fixed that,
+   * but it also threw away the reader's own place: the reader is its own route, so opening a chapter
+   * tore the list down, and Back rebuilt it at the top of a page that had been half read.
+   *
+   * The offset now belongs to the route it was read on. A route seen for the first time starts at
+   * the top; a route you come back to starts where you left it. The restore is retried for half a
+   * second, because a list still loading its covers is shorter than the place being restored and
+   * the browser clamps the first attempt.
    */
+  let restoring = false;
+
   $effect(() => {
-    void routeKey;
+    const key = routeKey;
     const el = frame;
     if (el === null) return;
-    el.scrollTop = 0;
+    const wanted = scrollFor(key);
+    if (wanted <= 0) {
+      el.scrollTop = 0;
+      return;
+    }
+    restoring = true;
+    let tries = 0;
+    let live = true;
+    const attempt = () => {
+      if (!live) return;
+      el.scrollTop = wanted;
+      tries += 1;
+      if (Math.abs(el.scrollTop - wanted) < 1 || tries > 40) {
+        restoring = false;
+        return;
+      }
+      requestAnimationFrame(attempt);
+    };
+    attempt();
+    return () => {
+      live = false;
+      restoring = false;
+    };
+  });
+
+  /**
+   * Remember a route's place as it scrolls.
+   *
+   * Written on a frame, not per scroll event: this runs on a cover grid on a phone, and an
+   * IndexedDB-free map write per event is still work done forty times a second for one number.
+   */
+  $effect(() => {
+    const el = frame;
+    const key = routeKey;
+    if (el === null) return;
+    let queued = false;
+    const save = () => {
+      queued = false;
+      if (!restoring) rememberScroll(key, el.scrollTop);
+    };
+    const onScroll = () => {
+      if (queued) return;
+      queued = true;
+      requestAnimationFrame(save);
+    };
+    el.addEventListener("scroll", onScroll, { passive: true });
+    return () => {
+      el.removeEventListener("scroll", onScroll);
+      if (!restoring) rememberScroll(key, el.scrollTop);
+    };
   });
 
   $effect(() => {
     const el = frame;
     if (el === null) return;
+    // A browser tab, a Linux webview and a Windows webview do not rubber-band a short screen: the
+    // frame is a plain `overflow-y: auto` container there, owned by CSS, with no measurement pass.
+    if (!isWebKitShell(detectPlatform(), navigator.userAgent)) return;
     let queued = false;
     let watched: Element | null = null;
     const measure = () => {
@@ -59,7 +122,9 @@
       if (!overflows && el.scrollTop !== 0) el.scrollTop = 0;
       // A screen's height is usually its single content element's height (a grid, a form, a
       // message), so that element is watched too — otherwise a view that grows without resizing
-      // the frame would keep a stale answer.
+      // the frame would keep a stale answer. A ResizeObserver already sees that growth; a
+      // `childList/subtree` MutationObserver on the whole frame reloaded this answer for every
+      // node any screen ever added, which is the cost this replaces.
       const inner = el.firstElementChild;
       if (watched !== inner) {
         if (watched !== null) observer.unobserve(watched);
@@ -74,15 +139,13 @@
     };
     const observer = new ResizeObserver(schedule);
     observer.observe(el);
-    const mutations = new MutationObserver(schedule);
-    mutations.observe(el, { childList: true, subtree: true, characterData: true });
     // Covers and page images settle after the frame is laid out.
     el.addEventListener("load", schedule, true);
     schedule();
     return () => {
       observer.disconnect();
-      mutations.disconnect();
       el.removeEventListener("load", schedule, true);
+      el.style.removeProperty("overflow-y");
     };
   });
 
@@ -110,43 +173,59 @@
       .filter((destination): destination is Destination => destination !== undefined);
     return picked.length > 0 ? picked : DESTINATIONS;
   });
+  /**
+   * One pane or two, from the shelf's own sidebar.
+   *
+   * The library's collections column only exists when collections are laid out as a column, so
+   * putting the swap there meant most readers never saw it. It belongs to the shell's navigation
+   * column instead: the shape of the shelf is a standing choice, like where you are.
+   */
+  const paneSwap = active === "library";
 </script>
 
-<div class="app" class:compact={device === "phone"} class:medium={device === "tablet"} class:large={device === "desktop"}>
+<div class="app" class:compact={device === "phone"} class:medium={device !== "phone"}>
   <!-- First stop in the tab order: the nav repeats on every screen, and a
        keyboard reader should be able to jump past it. -->
   <a class="skip-link" href="#content">Skip to content</a>
-  {#if device === "desktop"}
-    <aside class="sidebar">
-      <div class="brand">HardlyTracking</div>
-      <nav aria-label="Main">
-        {#each bar as destination (destination.id)}
-          <button
-            class="item"
-            class:on={active === destination.id}
-            aria-current={active === destination.id ? "page" : undefined}
-            onclick={() => go(destination.href)}
-          >
-            <svg viewBox="0 0 24 24" aria-hidden="true"><path d={destination.icon} /></svg>
-            <span>{destination.label}</span>
-          </button>
-        {/each}
-      </nav>
-    </aside>
-  {:else if device === "tablet"}
+  {#if device !== "phone"}
     <nav class="rail" aria-label="Main">
       {#each bar as destination (destination.id)}
         <button
           class="item"
           class:on={active === destination.id}
           aria-current={active === destination.id ? "page" : undefined}
+          aria-label={destination.label}
           onclick={() => go(destination.href)}
           title={destination.label}
         >
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d={destination.icon} /></svg>
-          <span>{destination.label}</span>
         </button>
       {/each}
+      {#if paneSwap}
+        <div class="panemenu" role="group" aria-label="Library panes">
+          <button
+            class="pane"
+            class:on={settings.libraryPane === "single"}
+            aria-pressed={settings.libraryPane === "single"}
+            title="One pane"
+            onclick={() => settings.set("libraryPane", "single")}
+          >1</button>
+          <button
+            class="pane"
+            class:on={settings.libraryPane === "split"}
+            aria-pressed={settings.libraryPane === "split"}
+            title="Two panes"
+            onclick={() => settings.set("libraryPane", "split")}
+          >2</button>
+          <button
+            class="pane"
+            class:on={settings.libraryPane === "three"}
+            aria-pressed={settings.libraryPane === "three"}
+            title="Three panes"
+            onclick={() => settings.set("libraryPane", "three")}
+          >3</button>
+        </div>
+      {/if}
     </nav>
   {/if}
 
@@ -203,16 +282,23 @@
     min-width: 0;
     min-height: 0;
     overflow-y: auto;
+    /*
+     * Sideways is not a scroll this app has: every screen is laid out to the width it is given, and
+     * a page that could be dragged left and right by a few pixels is a bug the reader cannot unsee.
+     *
+     * `clip`, not `hidden`: `visible` is not allowed beside `auto`/`hidden`, so the browser promotes
+     * it to `auto` and the scroller becomes a horizontal one no matter what the stylesheet asked for
+     * — which is how an 8 px overshoot on one heading let a whole title page be dragged sideways. A
+     * view that genuinely needs a wide strip scrolls it itself (`Extensions`' chip rails do), and a
+     * descendant's own `overflow-x` is unaffected by this.
+     */
+    overflow-x: clip;
     overscroll-behavior-y: contain;
     /*
      * No `-webkit-overflow-scrolling: touch`. It is legacy (iOS 13 scrolls this way anyway) and in
      * WKWebView it hands the frame to a separate momentum scroller that `position: sticky` headings do
      * not stick to — the title rides up with the content during a flick and snaps back at the end.
      */
-  }
-
-  .app.large main {
-    margin-left: var(--sidebar-w);
   }
 
   .app.medium main {
@@ -273,6 +359,16 @@
     -webkit-backdrop-filter: blur(10px);
     backdrop-filter: blur(10px);
     box-shadow: 0 6px 18px rgb(0 0 0 / 35%);
+    position: relative;
+  }
+
+  /* A 40 px pill with 44 px of reach: 3 px past the padding box, invisible, so the pill keeps the
+     size it was drawn at and the back door is still a full target on a phone. */
+  .hbtn::after {
+    content: "";
+    position: absolute;
+    inset: -3px;
+    border-radius: inherit;
   }
 
   .hbtn:active {
@@ -319,46 +415,33 @@
     color: var(--text-1);
   }
 
-  /* ---- sidebar (large) ---- */
-  .sidebar {
-    position: fixed;
-    inset: 0 auto 0 0;
-    width: var(--sidebar-w);
-    padding: calc(var(--s5) + var(--safe-t)) var(--s3) var(--s4) calc(var(--s3) + var(--safe-l));
-    border-right: 1px solid var(--line);
+  /* One control, not three buttons: a single frame with the answers stacked inside it, the
+     chosen one filled. The rows share a border, so it reads as a vertical menu. */
+  .panemenu {
+    display: grid;
+    gap: 0;
+    margin-top: var(--s3);
+    padding: 0;
+    border: 1px solid var(--line);
+    border-radius: var(--r2);
+    overflow: hidden;
     background: var(--surface);
-    display: flex;
-    flex-direction: column;
-    gap: var(--s5);
   }
-
-  .brand {
+  .panemenu .pane {
+    all: unset;
+    cursor: pointer;
+    display: grid;
+    place-items: center;
+    min-height: 28px;
+    border-radius: 0;
     font-size: var(--t-sm);
-    font-weight: 600;
-    letter-spacing: 0.02em;
-    color: var(--text-2);
-    padding: 0 var(--s3);
+    font-variant-numeric: tabular-nums;
+    color: var(--text-3);
   }
-
-  .sidebar nav {
-    flex-direction: column;
-    gap: 2px;
-    /* The destinations sit in the middle of the column, not pinned under the brand: a
-       full-height sidebar with five buttons stacked at the top reads as an unfinished menu.
-       `auto` on both sides is what centres them without moving the brand. */
-    margin-block: auto;
-  }
-
-  .sidebar .item {
-    padding: var(--s2) var(--s3);
-    font-size: var(--t-md);
-    min-height: 40px;
-  }
-
-  .sidebar .item.on {
-    background: var(--surface-2);
-    font-weight: 600;
-  }
+  .panemenu .pane + .pane { border-top: 1px solid var(--line); }
+  .panemenu .pane:hover { color: var(--text-1); background: var(--surface-2); }
+  .panemenu .pane.on { color: var(--accent); background: var(--surface-2); }
+  .panemenu .pane:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 
   /* ---- rail (medium) ---- */
   .rail {
@@ -375,10 +458,12 @@
   }
 
   .rail .item {
-    flex-direction: column;
-    gap: 2px;
+    /* Icons only: the name is in the tooltip and the accessible name, the way the phone's bar
+       does it. A 44 px target is the floor for a thumb, label or not. */
+    justify-content: center;
+    width: 100%;
+    min-height: 44px;
     padding: var(--s2) 0;
-    font-size: var(--t-xs);
   }
 
   .rail .item.on {

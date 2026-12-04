@@ -29,6 +29,10 @@
   const CHECKED_BOX = "M4 4h16v16H4zM8 12.2l2.6 2.6L16.4 9";
   import SourceLink from "../components/SourceLink.svelte";
   import { settings } from "../state/settings.svelte";
+  import { viewport } from "../lib/layout.svelte";
+  import { libraryLayout } from "../lib/layout-modes";
+  import { readerPane, startReading } from "../state/reader-pane.svelte";
+  import Reader from "./Reader.svelte";
   import {
     detailsCacheKey,
     isFresh,
@@ -136,7 +140,7 @@
   let bookSizes = $state<Map<string, number>>(new Map());
   $effect(() => {
     const store = library.profile?.store;
-    if (store) void store.listBooks().then((books) => { bookSizes = new Map(books.map((book) => [book.seriesId, book.bytes])); });
+    if (store) void store.listBookMetadata().then((books) => { bookSizes = new Map(books.map((book) => [book.seriesId, book.bytes])); });
   });
   const fileSizes = $derived.by(() => {
     const sizes = new Map<string, number>();
@@ -516,6 +520,27 @@
   });
 
 
+  /**
+   * The same pane arithmetic the library uses, so "two panes" means the same shape on both
+   * screens: results beside the details, and the reading column when one is open.
+   */
+  const layout = $derived(
+    libraryLayout(viewport.width, viewport.height, {
+      collectionCount: 0,
+      splitRatio: settings.splitRatio,
+      detailShare: settings.detailShare,
+      pane: settings.libraryPane,
+    }),
+  );
+  const split = $derived(layout.mode === "split");
+
+  // "Read" hands the chapter to the pane only while this screen is actually drawing one: a narrow
+  // window degrades to a single column, and the tap used to write into a pane that was not there.
+  $effect(() => {
+    if (!split) return;
+    return readerPane.showsPane();
+  });
+  const openChapter = $derived(readerPane.open);
 </script>
 
 {#snippet detailCard()}
@@ -576,7 +601,7 @@
                     class:read={chapter.read}
                     onclick={() => {
                       if (issueSeries !== record?.id) return;
-                      go(pathTo("read", record!.id, chapter.id));
+                      startReading(record!.id, chapter.id);
                     }}
                   >
                     <span class="diname">{chapterTitle(chapter)}</span>
@@ -628,7 +653,7 @@
   {/if}
 {/snippet}
 
-<section class="view">
+<section class="view" class:wide={split}>
   <!--
     The heading and the field are one pinned block: a search page whose field scrolls away is a page
     you have to scroll back up to use. `.pin` is sticky in `app.css`, together with every other
@@ -707,7 +732,7 @@
 
   <BrowseDisplay />
 
-  <div class="stage">
+  <div class="stage" class:panes={split}>
     <div class="results">
       {#if notice !== ""}
         <p class="notice" role="status">{notice}</p>
@@ -716,9 +741,9 @@
       {#if blocks.length === 0}
         <p class="empty">
           {#if chosen.size === 0}
-            No sources selected. Open Filter above and tick the ones you want — each answers on its own.
+            No sources selected. Tick one in the Sources list above — each answers on its own.
           {:else if settings.searchPinnedOnly && chosen.size === pinned.length && pinned.every((source) => chosen.has(source.id))}
-            Searching your {pinned.length} pinned source{pinned.length === 1 ? "" : "s"}. Pin more, or open Filter to widen it.
+            Searching your {pinned.length} pinned source{pinned.length === 1 ? "" : "s"}. Pin more, or tick more sources above to widen it.
           {:else}
             {chosen.size} of {sources.length} sources selected. Type a title and press Search.
           {/if}
@@ -744,7 +769,6 @@
               series={block.items}
               cover={116}
               view={settings.libraryView}
-              columns={settings.browseColumns}
     titlePlacement={settings.browseTitle}
     rowStyle={settings.rowStyle}
               sizes={fileSizes}
@@ -754,8 +778,8 @@
               onpick={(series) => show(series)}
               onlongpress={(series) => (actions = series)}
               onselect={(series) => toggleSelect(series.id)}
-              expandAfter={record !== null && block.items.some((item) => item.id === record.id) ? record.id : null}
-              expanded={record !== null ? detailCard : null}
+              expandAfter={!split && record !== null && block.items.some((item) => item.id === record.id) ? record.id : null}
+              expanded={!split && record !== null ? detailCard : null}
             />
           {/if}
           {#if block.hasNext}
@@ -765,6 +789,28 @@
       {/each}
     </div>
 
+    {#if split}
+      <aside
+        class="detail"
+        class:reading={openChapter !== null}
+        style:width={`${layout.detailWidth}px`}
+        aria-label={openChapter === null ? "Details" : "Reader"}
+      >
+        {#if openChapter !== null}
+          <Reader
+            pane
+            seriesId={openChapter.seriesId}
+            chapterId={openChapter.chapterId}
+            onclose={() => readerPane.close()}
+            onnavigate={(id) => readerPane.replace(id)}
+          />
+        {:else if record !== null}
+          {@render detailCard()}
+        {:else}
+          <p class="hint">Pick a result to see it here. The list keeps its place.</p>
+        {/if}
+      </aside>
+    {/if}
   </div>
 
   <SeriesActions
@@ -792,6 +838,32 @@
   .view {
     padding: var(--s4) var(--s4) var(--s7);
     max-width: 1100px;
+  }
+
+  /* Side by side, the results are a column of their own rather than a page: the reading measure
+     stops applying and the pane gets the width it was given. */
+  .view.wide { max-width: none; }
+
+  .stage.panes {
+    display: flex;
+    align-items: flex-start;
+    gap: var(--s3);
+  }
+  .stage.panes .results { flex: 1; min-width: 0; }
+  .stage.panes .detail {
+    flex: none;
+    position: sticky;
+    top: var(--s4);
+    max-height: calc(100dvh - var(--s4) * 2);
+    overflow-y: auto;
+    box-sizing: border-box;
+    border-left: 1px solid var(--line);
+    padding-left: var(--s3);
+  }
+  .stage.panes .detail.reading {
+    height: calc(100dvh - var(--s4) * 2);
+    padding: 0;
+    overflow: hidden;
   }
 
   .bar {

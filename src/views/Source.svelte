@@ -24,6 +24,7 @@
   import CollapseFloat from "../components/CollapseFloat.svelte";
   import { settings } from "../state/settings.svelte";
   import { activeCount, cleanSelection } from "../lib/source-filters";
+  import { generations } from "../lib/latest";
   import { go, pathTo } from "../lib/nav";
 
   interface Props {
@@ -81,6 +82,20 @@
   let query = $state("");
   let items = $state<Series[]>([]);
   const visibleItems = $derived(items.filter((row) => visibility.allows(row)));
+  /**
+   * What an empty grid means.
+   *
+   * `visibleItems` drops the titles a privacy mark hides while the screen curtain is on, so a source
+   * that answered completely still drew its empty state — telling the reader the source had nothing
+   * when the truth was that everything it sent was filtered here.
+   */
+  const emptyText = $derived(
+    items.length === 0
+      ? mode === "search"
+        ? "This source found nothing."
+        : "This source returned nothing."
+      : `${items.length} ${items.length === 1 ? "title is" : "titles are"} hidden by your local screen privacy. Unlock from Library to see ${items.length === 1 ? "it" : "them"}.`,
+  );
   const visibleExpanded = $derived(expandedId !== null && visibleItems.some((row) => row.id === expandedId) ? expandedId : null);
   let hasNext = $state(false);
   let page = $state(1);
@@ -123,6 +138,15 @@
   let settingsOpen = $state(false);
 
   /**
+   * Which listing request is allowed to paint.
+   *
+   * A tap on Latest while Popular is still loading must not be overwritten when Popular answers:
+   * the newest request owns the grid, the spinner and the error banner, and an older answer is
+   * dropped where it lands. Same rule the detail and reader screens already apply by hand.
+   */
+  const listingRuns = generations();
+
+  /**
    * The source's own filter form, asked once per source.
    *
    * An empty list is the answer for most sources, and it is also where a provider that cannot ask
@@ -157,6 +181,17 @@
     }
   }
 
+  /**
+   * Whether the library has opened yet.
+   *
+   * A route restored on launch (a reload, a phone that was killed with a source open) mounts this
+   * view before `library.open()` has built its providers. `run()` returns early with no profile and
+   * nothing used to ask it again, so the page said "This source returned nothing." and only a
+   * manual Refresh brought the grid back. Read here, outside the `untrack` below, so the effect
+   * depends on it the way it depends on `sourceId`.
+   */
+  const ready = $derived(library.profile !== null);
+
   $effect(() => {
     // A new source resets the grid: keeping the old rows while the next fetch runs is how a
     // screen ends up showing one source's results under another source's name.
@@ -164,8 +199,9 @@
     // Everything below is `untrack`ed on purpose: `run()` reads `mode` and `query` before its first
     // await, and a plain call here would make those reads dependencies of *this* effect — so tapping
     // Latest set the mode, this effect re-ran, and set it back to Popular. The tabs stopped working
-    // and the only thing that moved was nothing. The effect depends on `sourceId` and nothing else.
+    // and the only thing that moved was nothing. The effect depends on `sourceId` and readiness.
     void sourceId;
+    if (!ready) return;
     untrack(() => {
       items = [];
       page = 1;
@@ -200,27 +236,37 @@
   }
 
   async function run(next = 1): Promise<void> {
+    // Claimed before the guards, so a run that returns early still invalidates the one in flight:
+    // leaving a source has to stop the answer it was waiting for from filling the next one's grid.
+    const token = listingRuns.begin();
     if (!visibility.sourceAllowed(sourceId)) return;
     const revision = privacy.revision;
     if (library.profile === null) return;
     if (mode === "search" && query.trim() === "") return;
+    const current = (): boolean =>
+      listingRuns.isCurrent(token) && revision === privacy.revision && visibility.sourceAllowed(sourceId);
     busy = true;
     error = null;
     loginUrl = null;
     try {
       const provider = providerFor(library.profile.providers, sourceId);
       const result = await listing(provider, next);
-      if (revision !== privacy.revision || !visibility.sourceAllowed(sourceId)) return;
+      if (!current()) return;
       items = next === 1 ? result.items : [...items, ...result.items];
       hasNext = result.hasNext;
       page = next;
     } catch (e) {
+      // A superseded request's failure is not this screen's error: the reader has already asked
+      // another source, and its banner would be about a title they cannot see.
+      if (!current()) return;
       error = e instanceof Error ? e.message : String(e);
       // A source that wants a login says so with a 401 and the page to open; anything else is a
       // failure to show as it is, without offering a login that would not help.
       if (needsLogin(e)) loginUrl = e.loginUrl ?? "";
     } finally {
-      busy = false;
+      // Only the newest run owns `busy`: an older one finishing must not clear the spinner the
+      // newer one is still waiting under.
+      if (current()) busy = false;
     }
   }
 
@@ -399,10 +445,9 @@
     series={visibleItems}
     cover={132}
     view={settings.libraryView}
-    columns={settings.browseColumns}
     titlePlacement={settings.browseTitle}
     rowStyle={settings.rowStyle}
-    empty={mode === "search" ? "This source found nothing." : "This source returned nothing."}
+    empty={emptyText}
     expandAfter={visibleExpanded}
     expanded={issuePanel}
     onlongpress={(series) => (actions = series)}
@@ -515,17 +560,11 @@
     /* The shell's own gutter, capped: at the default 16px the covers in a three-across grid were
        the smallest thing on the screen, which is the report "excessive margins are squishing the
        cover images". The user's own margins setting still wins when it is tighter (compact 10px
-       becomes 8, none 4 stays 4). `!important` because the shell applies the margin with it. */
-    padding-left: min(var(--pad-x), var(--s2)) !important;
-    padding-right: min(var(--pad-x), var(--s2)) !important;
-  }
-
-  /* The pinned header pulls out by the same gutter it is given back, or it hangs past the edge. */
-  .view > .pin {
-    margin-left: calc(-1 * min(var(--pad-x), var(--s2))) !important;
-    margin-right: calc(-1 * min(var(--pad-x), var(--s2))) !important;
-    padding-left: min(var(--pad-x), var(--s2)) !important;
-    padding-right: min(var(--pad-x), var(--s2)) !important;
+       becomes 8, none 4 stays 4). `!important` because the shell applies the margin with it, and
+       declared as the view's gutter so the pinned header in app.css cancels exactly this much. */
+    --view-pad-x: min(var(--pad-x), var(--s2));
+    padding-left: var(--view-pad-x) !important;
+    padding-right: var(--view-pad-x) !important;
   }
 
   .view.embedded {

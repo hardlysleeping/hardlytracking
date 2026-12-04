@@ -9,7 +9,8 @@
    */
   import { library } from "../state/library.svelte";
   import { planUpdates, updateState, type ExtensionEntry } from "../lib/extensions/index";
-  import { RepositoryError, loadRepository, type Repository } from "../lib/extensions/repository";
+  import { RepositoryError, isMissingIndex, loadRepository, type Repository } from "../lib/extensions/repository";
+  import { OFFICIAL_REPO_URL } from "../lib/extensions/pinned-repo";
   import { packagesLabel, proposalOf, type RepoProposal } from "../lib/extensions/proposal";
   import { THIRD_PARTY_DECISION, THIRD_PARTY_DISCLOSURE } from "../lib/extensions/disclosure";
   import { filterByLevel, hiddenNotice, levelOfWarning } from "../lib/content/levels";
@@ -47,6 +48,8 @@ import { probeWebdav } from "../api/webdav";
   let section = $state<"installed" | "available" | "repositories">("installed");
 
   let repoUrl = $state("");
+  /** The Check button was pressed with nothing in the field. */
+  let emptySubmit = $state(false);
   let adding = $state(false);
   /**
    * A repository that has been read but not added: what the confirmation panel is about.
@@ -66,6 +69,15 @@ import { probeWebdav } from "../api/webdav";
   let loaded = $state<Repository | null>(null);
   let error = $state<string | null>(null);
   let notice = $state<string | null>(null);
+  /**
+   * The app's own repository has no published index yet.
+   *
+   * Its row is seeded on every boot, and the screen opens the first repository without being asked —
+   * so an index that has never been published met the reader as "could not read a repository index …
+   * tried … → 404" on a screen where there was nothing they could do about it. The row stays (that is
+   * where the app's packages will arrive); it just says what it is instead of what failed.
+   */
+  let officialPending = $state(false);
 
   let entries = $state<ExtensionEntry[]>([]);
   let loading = $state(false);
@@ -150,9 +162,14 @@ import { probeWebdav } from "../api/webdav";
 
   async function uninstall(row: (typeof library.extensions)[number]): Promise<void> {
     busy = row.extensionId;
+    error = null;
     try {
       await library.uninstallExtension(row.extensionId);
       removing = null;
+    } catch (problem) {
+      // Still installed: keeping the confirmation up with the reason beats closing it as if the
+      // removal had worked.
+      error = problem instanceof Error ? problem.message : String(problem);
     } finally {
       busy = null;
     }
@@ -334,7 +351,13 @@ import { probeWebdav } from "../api/webdav";
   /** Read a repository index without storing anything, and show what it is. */
   async function inspect(url: string): Promise<void> {
     const target = url.trim();
-    if (target === "") return;
+    if (target === "") {
+      // The button used to do nothing at all on an empty field, which reads as a broken button.
+      emptySubmit = true;
+      error = null;
+      return;
+    }
+    emptySubmit = false;
     adding = true;
     error = null;
     notice = null;
@@ -389,12 +412,19 @@ import { probeWebdav } from "../api/webdav";
     collapsed = false;
     loading = true;
     error = null;
+    officialPending = false;
     languageFilter = [];
     try {
       entries = await library.repoEntries(url);
       languageFilter = keepLanguages(languageFilter, entries);
     } catch (e) {
-      error = e instanceof Error ? e.message : String(e);
+      // An index that has never been published is a state of the app's own repository, not a fault
+      // the reader can act on. Anything else stays an error with what was tried.
+      if (url === OFFICIAL_REPO_URL && isMissingIndex(e)) {
+        officialPending = true;
+      } else {
+        error = e instanceof Error ? e.message : String(e);
+      }
       entries = [];
     } finally {
       loading = false;
@@ -417,10 +447,16 @@ import { probeWebdav } from "../api/webdav";
   }
 
   async function remove(url: string): Promise<void> {
-    await library.removeRepository(url);
-    if (activeRepo === url) {
-      activeRepo = null;
-      entries = [];
+    error = null;
+    try {
+      await library.removeRepository(url);
+      if (activeRepo === url) {
+        activeRepo = null;
+        entries = [];
+      }
+    } catch (problem) {
+      // The pinned repository is the one this can refuse, and the refusal is the point.
+      error = problem instanceof Error ? problem.message : String(problem);
     }
   }
 
@@ -591,6 +627,12 @@ import { probeWebdav } from "../api/webdav";
   </p>
 
   {#if error}<p class="banner">{error}</p>{/if}
+  {#if officialPending}
+    <p class="note">
+      The official index isn't published yet — the app's own packages will list here when they ship.
+      Another repository added below works exactly the same.
+    </p>
+  {/if}
   {#if notice}<p class="note">{notice}</p>{/if}
 
   {#if section === "installed"}
@@ -960,7 +1002,11 @@ import { probeWebdav } from "../api/webdav";
       {:else if collapsed}
         <!-- Folded by its own repository chip: the names above are the whole section. -->
       {:else if entries.length === 0}
-        <p class="empty">Pick a repository above to read its index.</p>
+        <p class="empty">
+          {activeRepo === null
+            ? "Pick a repository above to read its index."
+            : "This repository lists no extensions this build can install."}
+        </p>
       {:else}
         <p class="summary">
           {matched.length === 0 ? "No match" : `${matched.length} extension${matched.length === 1 ? "" : "s"}`}{matched.length > shown.length ? ` · showing ${shown.length}` : ""}
@@ -1049,6 +1095,9 @@ import { probeWebdav } from "../api/webdav";
         spellcheck="false"
       />
       <button class="btn primary" type="submit" disabled={adding}>{adding ? "Reading…" : "Check repository"}</button>
+      {#if emptySubmit}
+        <p class="empty" role="status">Paste the repository's own URL, or its Install link, first.</p>
+      {/if}
     </form>
 
     {#if library.repos.length === 0}

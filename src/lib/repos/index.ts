@@ -8,7 +8,7 @@
  * | Mihon/Tachiyomi/Komikku | `index.pb` (gzipped protobuf) or `index.json` (v2) / `index.min.json` (legacy array) | `.apk` |
  * | Aidoku | `index.min.json` `{name, sources:[{id, downloadURL, version, languages, contentRating, minAppVersion}]}` | `.aix` (zip with `Payload/main.wasm`) |
  * | Paperback 0.9 | `versioning.json` `{repository, sources:[{id, version, icon, language, contentRating}]}` | `<base>/<id>/index.js` |
- * | Suwatte | a runner list (`RunnerList{listName, runners[]}`) | compiled JavaScript |
+ * | Suwatte | `sources.json` v2 (`catalogVersion: 2`, `listName`, `sources:[{id, path, environment, …}]`) | `.stt` compiled JS bundle |
  *
  * This module is the neutral shape and the detector. Each parser lives in its own file so a
  * broken ecosystem cannot take the others down, and so a fixture proves one format at a time.
@@ -59,7 +59,7 @@ export interface RepoEntry {
   sources: RepoSourceRef[];
   /** Aidoku `minAppVersion`: a source built for a newer host is a warning, not a crash. */
   minHostVersion?: string;
-  /** Suwatte runner environment (`jsc` / `wk`); decides which host may run it. */
+  /** Suwatte runner environment (`jsc` / `webkit`); decides which host may run it. */
   host?: string;
   /**
    * `portable-js` when the package is one JavaScript file this app runs itself, absent for every
@@ -138,8 +138,11 @@ export function detectRepoIndex(input: unknown): RepoKind | null {
       return null;
     }
   }
-  // Legacy Mihon indexes are a bare array of entries.
-  if (Array.isArray(input)) return "mihon";
+  // A bare array is either legacy Mihon or this app's own portable list; only the row says which.
+  if (Array.isArray(input)) {
+    const first = input[0];
+    return isRecord(first) && first.runtime === "portable-js" ? "portable" : "mihon";
+  }
   if (!isRecord(input)) return null;
   // Ours, checked before the Mihon branches: the wrapper is the same `extensionList` shape, and
   // only the entry's runtime tells them apart.
@@ -147,6 +150,16 @@ export function detectRepoIndex(input: unknown): RepoKind | null {
   if (Array.isArray(portableList)) {
     const first = portableList[0];
     if (isRecord(first) && first.runtime === "portable-js") return "portable";
+  }
+  // Suwatte's catalogVersion 2 list is `{catalogVersion, listName, sources:[{id, path, …}]}` — it
+  // shares `sources` with Aidoku and Paperback, so it is decided by `path`/`environment`, which
+  // neither of those publishes. Checked before the generic `sources` branches for that reason.
+  if (Array.isArray(input.sources)) {
+    const first = input.sources[0];
+    const suwatteList = typeof input.catalogVersion === "number" || typeof input.listName === "string";
+    if (suwatteList && isRecord(first) && (typeof first.path === "string" || typeof first.environment === "string")) {
+      return "suwatte";
+    }
   }
   if (isRecord(input.extensionList) || Array.isArray(input.extensions)) return "mihon";
   if (Array.isArray(input.runners)) return "suwatte";

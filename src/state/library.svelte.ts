@@ -33,8 +33,10 @@ import { settings } from "./settings.svelte";
 import { incognito } from "./incognito.svelte";
 import { sourceMarks } from "./source-marks.svelte";
 import { shouldKeepTitle } from "../lib/offline/policy";
+import { normalizePages, usableStoredPages } from "../lib/page-list";
 import { requestKeep } from "../lib/offline/sink";
 import { installTrackerSync } from "../lib/trackers/sync";
+import { registerKitsu } from "../lib/trackers/kitsu";
 import { planReadState, remoteReadCount } from "../lib/read-state";
 import { providerLabel } from "../api/source";
 import type { RemoteRead, SourceProvider } from "../api/source";
@@ -43,6 +45,7 @@ import { applyMigration, type AppliedMigration } from "../lib/migrate-apply";
 import {
   describeMigration,
   mappingFromId,
+  mappingSourceId,
   planMigration,
   type MigrationFacts,
   type MigrationPlan,
@@ -183,6 +186,14 @@ class LibraryState {
   stopOpenedFiles: (() => void) | null = null;
   /** Repositories the user added, oldest first. */
   repos = $state<RepoRow[]>([]);
+  /**
+   * How many titles the last Updates check could not reach.
+   *
+   * `refreshUpdates` skips a title whose source fails, which is right — one dead source must not
+   * empty the screen — but an all-failed refresh then looked exactly like "nothing new". The count is
+   * what lets the screen say which one it is.
+   */
+  updatesFailed = $state(0);
   /** Indexes read this session, by repository URL — one fetch per repository per run. */
   private indexes = new Map<string, ExtensionEntry[]>();
 
@@ -386,10 +397,15 @@ class LibraryState {
       );
       void imageCache.prune();
       void this.pruneSessions();
-      // Arm the tracker hook: a read mark becomes a queued push once a service is connected
-      // (T26–T28). With no adapter registered this is inert, and the day one lands nothing else
-      // has to be rewired.
+      // Arm the tracker hook: a read mark becomes a queued push once a service is connected.
       installTrackerSync(this.profile.store);
+      // Kitsu registers itself here when an account is stored, so a connected list survives a
+      // launch without re-entering anything. A stored token Kitsu no longer accepts is dropped
+      // rather than left to fail silently on every push.
+      void registerKitsu(this.profile.store).catch(async (error: unknown) => {
+        if (!/rejected that token/.test(error instanceof Error ? error.message : String(error))) return;
+        await this.profile?.store.removeTrackerAccount("kitsu");
+      });
       // A comic the system handed over (Files, iCloud Drive, a share sheet). Inert off iOS, and it
       // is installed after the library is open so an import has somewhere to land.
       void watchOpenedFiles(this.profile.store, async (result) => {
@@ -584,6 +600,18 @@ class LibraryState {
     return repository;
   }
 
+  /**
+   * Re-list the repositories the store holds.
+   *
+   * A restore writes repository rows straight through the store (`lib/sync/apply.ts`), so the list
+   * this app draws from has to be read again — otherwise the repositories a backup carried are
+   * invisible in Extensions until the next launch.
+   */
+  async reloadRepositories(): Promise<void> {
+    if (this.profile === null) return;
+    this.repos = await this.profile.store.listRepos();
+  }
+
   async removeRepository(url: string): Promise<void> {
     if (this.profile === null) return;
     // The app's own list is not the user's to delete; the store refuses it too, and both refusals
@@ -627,6 +655,9 @@ class LibraryState {
    */
   async installEntry(entry: ExtensionEntry, repoUrl: string): Promise<InstalledExtension> {
     if (this.profile === null) throw new Error(this.notOpenMessage);
+    // A portable package has no APK to unpack: its bytes are one provider module, and the row says
+    // so. Sending it down the APK path asked the runtime to install a `.js` as an Android package.
+    if (entry.portable !== undefined) return this.installPortableEntry(entry.portable, repoUrl);
     const profile = this.profile;
     await this.ensureExtensionHost();
     if (this.profile !== profile) throw new Error("The library changed before the extension could be installed.");
@@ -928,11 +959,45 @@ class LibraryState {
   }
 
   async pages(chapterId: string): Promise<Page[]> {
-    if (this.profile === null) return [];
+    return (await this.pageList(chapterId)).pages;
+  }
+
+  /**
+   * A chapter's pages, and where the list came from.
+   *
+   * The provider is asked first; the stored list is the answer when the provider has none to give.
+   * Two rules make that a fallback rather than a cache:
+   *
+   * - A source that fails does not empty the reader. The list was written the last time this
+   *   chapter opened, and a train tunnel does not make it wrong. Only a chapter with no stored list
+   *   reports the failure, because that reader has nothing to read.
+   * - An empty answer never replaces a full one. A source that is rate-limited, logged out, or in
+   *   the middle of a bad deploy answers `[]`, and writing that down would destroy the good list the
+   *   device already had — the next offline open would then show a chapter of zero pages.
+   *
+   * `source` is `"stored"` when the list came from the database, so the reader can say so instead
+   * of silently showing a list the source did not just confirm.
+   */
+  async pageList(chapterId: string): Promise<{ pages: Page[]; source: "source" | "stored" }> {
+    if (this.profile === null) return { pages: [], source: "source" };
+    const store = this.profile.store;
     const provider = providerFor(this.profile.providers, chapterId);
-    const pages = await provider.pages(chapterId);
-    await this.profile.store.putPages(chapterId, pages);
-    return pages;
+    let failure: unknown = null;
+    try {
+      const fetched = await provider.pages(chapterId);
+      const pages = normalizePages(fetched);
+      // A provider that answered with pages is the newest truth, and it is written down.
+      if (pages.length > 0) {
+        await store.putPages(chapterId, pages);
+        return { pages, source: "source" };
+      }
+    } catch (error) {
+      failure = error;
+    }
+    const stored = usableStoredPages(await store.getPages(chapterId));
+    if (stored.length > 0) return { pages: stored, source: "stored" };
+    if (failure !== null) throw failure;
+    return { pages: [], source: "source" };
   }
 
   /**
@@ -1021,14 +1086,20 @@ class LibraryState {
   /**
    * Apply the retention preference. Runs at launch and when the setting changes — no background
    * service, because the app is the only thing that ever needs to be right about this.
+   *
+   * Returns how many sessions it removed, so the control that changed the setting can say what it
+   * did instead of quietly deleting history.
    */
-  async pruneSessions(): Promise<void> {
+  async pruneSessions(): Promise<number> {
     const store = this.profile?.store;
-    if (store === undefined) return;
+    if (store === undefined) return 0;
     try {
-      await store.pruneSessions(settings.historyRetentionDays);
+      const removed = await store.pruneSessions(settings.historyRetentionDays);
+      if (removed > 0) this.historyClearedAt = Date.now();
+      return removed;
     } catch {
       /* retention is housekeeping */
+      return 0;
     }
   }
 
@@ -1227,7 +1298,14 @@ class LibraryState {
     const preview = await this.previewMigration(seriesId, target);
     if (!preview.ok) return preview;
 
-    const packageId = this.extensions.find((extension) => extension.sources.some((source) => source.id === target.sourceId))?.packageId;
+    // A source's listed id is namespaced (`dalvik:src:123`) and a target names the bare id a mapping
+    // stores, so the two are compared in the bare form — comparing them raw never matched, and the
+    // migration lost the package it needed to name.
+    const packageId = this.extensions.find((extension) =>
+      extension.sources.some(
+        (source) => source.id.startsWith(`${target.provider}:`) && mappingSourceId(source.id) === target.sourceId,
+      ),
+    )?.packageId;
     try {
       // The sequence lives in `lib/migrate-apply.ts`: one clock, one order, and a test that can run
       // it against a memory database without a view or a provider.
@@ -1255,6 +1333,7 @@ class LibraryState {
     if (this.profile === null) return [];
     const queue = this.library.slice(0, limit);
     const rows: UpdateRow[] = [];
+    let failed = 0;
     const worker = async (): Promise<void> => {
       for (;;) {
         const series = queue.shift();
@@ -1265,11 +1344,14 @@ class LibraryState {
             rows.push({ seriesId: series.id, title: series.title, cover: series.cover, chapter });
           }
         } catch {
-          // One source down is one title missing from the list, not an empty screen.
+          // One source down is one title missing from the list, not an empty screen — and it is
+          // counted, so "nothing new" can be told apart from "nothing answered".
+          failed += 1;
         }
       }
     };
     await Promise.all([worker(), worker(), worker(), worker()]);
+    this.updatesFailed = failed;
     return rows.sort((a, b) => (b.chapter.uploadedAt ?? 0) - (a.chapter.uploadedAt ?? 0));
   }
 

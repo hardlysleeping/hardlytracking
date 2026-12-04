@@ -35,19 +35,47 @@ Two things that job will not do:
 - **It publishes whatever the legs produced**, so a leg that was cancelled for reasons outside the build
   (see §5) leaves the release missing that platform rather than failing loudly.
 
-## 3. The IPA is a separate, manual step — twice over
+## 3. Build the IPA on Codemagic, then attach it
 
-`ios-ipa.yml` is `workflow_dispatch` only, because macOS minutes are not free, and it uploads an
-**artifact**, never a release asset. A tag therefore does *not* produce a downloadable IPA:
+**Codemagic is the iOS build service; `ios-ipa.yml` is the fallback.** The API token lives at
+`~/.config/codemagic/token` (never printed) and the app is registered against this repo, so a tag needs
+no GitHub macOS runner:
 
-    gh workflow run ios-ipa.yml --ref v0.5.3 -f ref=v0.5.3
-    gh run download <run-id> -n HardlyTracking-unsigned-ipa -D /tmp/ipa
-    cp /tmp/ipa/HardlyTracking-unsigned.ipa ~/IPA/HardlyTracking-unsigned.ipa
-    gh release upload v0.5.3 /tmp/HardlyTracking_0.5.3_unsigned.ipa --clobber
+    TOKEN=$(cat ~/.config/codemagic/token)
+    curl -sS -X POST https://api.codemagic.io/builds \
+      -H "X-Auth-Token: $TOKEN" -H 'Content-Type: application/json' \
+      --data '{"appId":"6aefa30ff9882de26d15662e","workflowId":"ios-unsigned","tag":"v0.7.16"}'
 
-0.5.1 shipped with no IPA on its release page for exactly this reason, and the IPA existed only as a CI
-artifact that nobody would find; 0.5.2 and 0.5.3 were fixed up by hand. Check the version
-and build inside the bundle before uploading — unpacking `Payload/App.app/Info.plist` is enough:
+That returns a `buildId`; `GET https://api.codemagic.io/builds/<buildId>` gives the status, the commit
+and the `artefacts[]` URL. The commit it reports is the **annotated tag object** (`git rev-parse
+v0.7.16`), not the release commit — compare it with `git rev-parse 'v0.7.16^{}'` before believing the
+right code was built. Codemagic's `mac_mini_m2` pool is what keeps this off GitHub's macOS queue, which
+refused to hand out a runner four times in a row on 0.7.16 while Codemagic built the same tag.
+
+Download needs the token **and** a cookie jar, or a bare `curl` saves a small `FORBIDDEN` JSON with an
+`.ipa` name:
+
+    curl -fL -b /tmp/cm.jar -c /tmp/cm.jar -H "X-Auth-Token: $TOKEN" '<artefact-url>' \
+      -o /tmp/HardlyTracking-unsigned.ipa
+
+Then attach it to both download slots, because the build service cannot write this repo's releases:
+
+    gh release upload ios-0.1.0 /tmp/HardlyTracking-unsigned.ipa --clobber
+    cp /tmp/HardlyTracking-unsigned.ipa "/tmp/HardlyTracking_${VERSION}_unsigned.ipa"
+    gh release upload "v$VERSION" "/tmp/HardlyTracking_${VERSION}_unsigned.ipa" --clobber
+    cp /tmp/HardlyTracking-unsigned.ipa ~/IPA/HardlyTracking-unsigned.ipa
+
+`ios-ipa.yml` is the fallback: `workflow_dispatch` only, and it now uploads to the same two slots itself
+(`gh release upload … --clobber`, then it asks the releases API for the asset size and compares it with
+the file it built, so a silent upload failure fails the run). Use it when Codemagic itself is
+unavailable, and say which one produced the artefact.
+
+`scripts/ipa.sh` is all of the above in one command: it dispatches, waits, downloads with the token and
+a cookie jar, reads the bundle (version, plugin registration, both frameworks, unsigned) and leaves the
+file at `/tmp/HardlyTracking-unsigned.ipa`; `--release` also updates `~/IPA` and both download slots,
+and `--build <id>` re-runs the verify-and-fetch half against a build that already exists.
+
+Check the version and build inside the bundle — unpacking `Payload/App.app/Info.plist` is enough:
 
     unzip -q -o ~/IPA/HardlyTracking-unsigned.ipa 'Payload/*.app/Info.plist' -d /tmp/check
     python3 -c "import plistlib,glob; d=plistlib.load(open(glob.glob('/tmp/check/Payload/*.app/Info.plist')[0],'rb')); print(d['CFBundleShortVersionString'], d['CFBundleVersion'])"

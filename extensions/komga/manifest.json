@@ -1,0 +1,13 @@
+{
+  "name": "Komga",
+  "packageName": "org.hardlytracking.komga",
+  "versionName": "1.0.0",
+  "versionCode": 1,
+  "runtime": "portable-js",
+  "kind": "komga",
+  "hostApi": 1,
+  "resources": {
+    "providerUrl": "extensions/komga/provider.js"
+  },
+  "sources": [{ "name": "Komga", "lang": "en" }]
+}

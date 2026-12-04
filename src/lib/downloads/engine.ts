@@ -36,6 +36,8 @@ export interface DownloadStore {
   listDownloadPages(chapterId: string): Promise<Array<{ index: number; blob: Blob }>>;
   putDownloadPage(row: { id: string; chapterId: string; index: number; blob: Blob }): Promise<void>;
   allDownloadPages(): Promise<Array<{ id: string; chapterId: string; index: number; blob: Blob }>>;
+  /** Every page row without its bytes: the launch reconcile's read. */
+  allDownloadPageMeta(): Promise<Array<{ id: string; chapterId: string; index: number; bytes?: number; blob?: Blob }>>;
   getPref<T>(key: string): Promise<T | undefined>;
   setPref<T>(key: string, value: T): Promise<void>;
 }
@@ -100,6 +102,14 @@ export class DownloadEngine {
   private pending: Promise<void> | null = null;
   /** Chapters the user cancelled while they were running; checked between pages. */
   private readonly cancelled = new Set<string>();
+  /**
+   * Chapters deleted while they were downloading.
+   *
+   * A running chapter is in neither `rows` nor `queue` (the run takes it out of the queue), so a
+   * delete that looked at those two lists left it alone — and its own write a moment later put the
+   * chapter back, taking the space the confirmation promised to free.
+   */
+  private readonly removed = new Set<string>();
   /** Object URLs handed to the reader, so deleting a chapter frees them. */
   private readonly urls = new Map<string, LocalChapter>();
 
@@ -125,7 +135,9 @@ export class DownloadEngine {
     const store = this.deps.store;
     const [rows, pages, queued] = await Promise.all([
       store.listDownloads(),
-      store.allDownloadPages(),
+      // Metadata only: a launch that read every stored page image to count it was loading the whole
+      // download folder into memory to answer "how many pages does this chapter have".
+      store.allDownloadPageMeta(),
       store.getPref<QueueItem[]>(QUEUE_PREF),
     ]);
 
@@ -133,7 +145,9 @@ export class DownloadEngine {
     for (const page of pages) {
       const count = stored.get(page.chapterId) ?? { pages: 0, bytes: 0 };
       count.pages += 1;
-      count.bytes += page.blob.size;
+      // A row from before the split has no recorded size; its blob is the only source, and reading
+      // it once here is cheaper than recounting every launch.
+      count.bytes += page.bytes ?? page.blob?.size ?? 0;
       stored.set(page.chapterId, count);
     }
 
@@ -240,6 +254,10 @@ export class DownloadEngine {
    * All three, or the bytes stay on the device after the screen says they are gone.
    */
   async remove(chapterId: string): Promise<void> {
+    // A running chapter is in neither list below, so it is named here: cancelled between pages and
+    // remembered, so the settle that follows deletes it instead of writing a `partial` row back.
+    this.removed.add(chapterId);
+    this.cancel(chapterId);
     this.invalidate(chapterId);
     this.host.queue = this.host.queue.filter((item) => item.chapterId !== chapterId);
     await this.deps.store.removeDownload(chapterId);
@@ -248,11 +266,17 @@ export class DownloadEngine {
   }
 
   async removeSeries(seriesId: string): Promise<void> {
+    const running = this.host.active !== null && this.host.active.seriesId === seriesId ? [this.host.active.chapterId] : [];
     const chapters = new Set<string>([
+      ...running,
       ...this.host.rows.filter((row) => row.seriesId === seriesId).map((row) => row.chapterId),
       ...this.host.queue.filter((item) => item.seriesId === seriesId).map((item) => item.chapterId),
     ]);
     if (chapters.size === 0) return;
+    for (const chapterId of running) {
+      this.removed.add(chapterId);
+      this.cancel(chapterId);
+    }
     this.host.queue = this.host.queue.filter((item) => item.seriesId !== seriesId);
     for (const chapterId of chapters) {
       this.invalidate(chapterId);
@@ -448,6 +472,12 @@ export class DownloadEngine {
    */
   private async settle(item: QueueItem, error: unknown): Promise<void> {
     const store = this.deps.store;
+    // Deleted while it was running: what arrived is not this chapter any more, so nothing is
+    // recorded — no `partial` row, no pages, nothing to appear again.
+    if (this.removed.delete(item.chapterId)) {
+      await store.removeDownload(item.chapterId);
+      return;
+    }
     const cancelled = error instanceof Cancelled;
     const message = cancelled ? "cancelled" : error instanceof Error ? error.message : String(error);
     const pages = await store.listDownloadPages(item.chapterId);

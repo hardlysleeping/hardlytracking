@@ -39,6 +39,13 @@ export interface OpenPortableWorkerOptions {
   deadlineMs?: number;
   /** For messages and for the fetch policy a package must not decide for itself. */
   onWarning?: (message: string) => void;
+  /**
+   * Settings that package cannot fetch for itself (a package has no storage and no screen).
+   *
+   * Handed over on `load` and read as `api.config`; the caller builds it from the app's own settings
+   * so a Komga package reaches the same server the native provider does.
+   */
+  config?: Record<string, unknown>;
 }
 
 function defaultSpawn(): WorkerLike {
@@ -150,7 +157,7 @@ export async function openPortableWorker(options: OpenPortableWorkerOptions): Pr
     }
   });
 
-  post({ type: "load", protocol: 1, packageId: options.packageId, source: options.source });
+  post({ type: "load", protocol: 1, packageId: options.packageId, source: options.source, config: options.config ?? {} });
   try {
     await withDeadline(ready, deadline, `${options.packageId} loading`);
   } catch (error) {
