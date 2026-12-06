@@ -63,7 +63,9 @@ export function normaliseSourceMarks(raw: unknown): SourceMark[] {
  * function, because `sourceKeyOf` derives the same key from an id and the two must never disagree.
  */
 export function sourceKeyOfMapping(provider: string, sourceId: string): string {
-  if (provider === "dalvik" || provider === "htserver" || provider === "mihon") return `${provider}:src:${sourceId}`;
+  if (provider === "dalvik" || provider === "htserver" || provider === "mihon" || provider === "suwatte") {
+    return `${provider}:src:${sourceId}`;
+  }
   // This device's own source is `local:src:library` — its mapping already spells the `src:` half, so
   // the key is the provider plus that, not a second prefix.
   if (provider === "local") return sourceId === "" ? "local:src:library" : `local:${sourceId}`;

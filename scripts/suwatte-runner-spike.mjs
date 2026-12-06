@@ -13,6 +13,7 @@
  */
 import { readFileSync } from "node:fs";
 import { loadRunner } from "../src/lib/hosts/runners/suwatte/host.ts";
+import { createSuwatteProvider, runtimeOf } from "../src/lib/hosts/runners/suwatte/provider.ts";
 
 const [sttPath, query = "naruto"] = process.argv.slice(2);
 if (sttPath === undefined) {
@@ -59,6 +60,28 @@ for (const item of result.items.slice(0, 6)) {
   console.log(`            ${item.title}  [${item.id}]  ${item.coverImage ?? ""}`);
 }
 console.log(`requests    ${requests.length}`);
-for (const request of requests) {
+for (const request of requests.slice(-4)) {
   console.log(`            ${request.status} ${request.bytes} B ${request.ms.toFixed(0)} ms ${request.url}`);
 }
+
+// The same bundle, driven through the app's `SourceProvider` seam — the code the UI will call.
+const provider = createSuwatteProvider({ kind: "suwatte", packageId: runner.metadata.id, runtime: runtimeOf(runner) });
+console.log("\n== through createSuwatteProvider");
+
+const sources = await provider.sources();
+console.log(`sources     ${sources.map((s) => `${s.id} "${s.name}" lang=${s.lang ?? "?"} nsfw=${s.nsfw === true}`).join(", ")}`);
+
+const browse = await provider.popular(sources[0].id, 1);
+console.log(`popular     ${browse.items.length} items, hasNext=${browse.hasNext}; first: ${browse.items[0]?.title} [${browse.items[0]?.id}]`);
+
+const hit = (await provider.search(sources[0].id, query, 1)).items[0];
+console.log(`search      first: ${hit?.title} [${hit?.id}] cover=${hit?.cover ?? "-"}`);
+
+const details = await provider.details(hit.id);
+console.log(`details     ${details.title} · ${details.author ?? "?"} · ${details.status ?? "?"} · ${details.url ?? "no url"}`);
+
+const chapters = await provider.chapters(hit.id);
+console.log(`chapters    ${chapters.length}; first: #${chapters[0]?.number} "${chapters[0]?.name}" [${chapters[0]?.id}]`);
+
+const pages = await provider.pages(chapters[0].id);
+console.log(`pages       ${pages.length}; first: ${pages[0]?.url}`);

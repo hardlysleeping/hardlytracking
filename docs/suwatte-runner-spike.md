@@ -71,12 +71,41 @@ expects `Application` (its network + byte-conversion bridge) and `Cheerio` (its 
 can run. That is a bigger shim than Suwatte's two globals and a separate card; it is *not* blocked on
 anything architectural, just on work.
 
+## Through the app's own seam
+
+`createSuwatteProvider` (`src/lib/hosts/runners/suwatte/provider.ts`) wraps the same bundle in the
+`SourceProvider` the UI already calls. Measured end to end on the real runner:
+
+| our call | result |
+|---|---|
+| `sources()` | `suwatte:en.ldez.atsumaru` "Atsumaru", `lang=en`, `nsfw=true` |
+| `popular(id, 1)` | **40 items**, `hasNext=true` (feed key `popular_daily`) |
+| `search(id, "naruto", 1)` | `Naruto [suwatte:rSmmf]` + its cover |
+| `details()` | "Naruto · Masashi Kishimoto · Completed · https://atsu.moe/manga/rSmmf" |
+| `chapters()` | **701**; first `#700.5` → `suwatte:rSmmf::2tqg5PYX` |
+| `pages()` | **51**; first `https://cdn.atsu.moe/static/pages/rSmmf/2tqg5PYX/0.webp` |
+
+Three translations are worth knowing, because the runner's answers do not line up with ours:
+
+- **`getContent` returns no id.** The series id is the one that was asked for.
+- **A chapter id alone cannot fetch pages** — `getChapterPages(manga, chapter)` needs both. So a
+  chapter is namespaced `suwatte:<manga>::<chapter>`; runner ids are short aliases, so `::` cannot
+  collide.
+- **A chapter's `date` is ISO**, and ours is milliseconds; a missing date stays missing.
+
+Read state: the measured API has no read-state call, so `ownsProgress` is true and `setRead` refuses
+with a sentence. A wrong read mark is worse than a visible refusal.
+
 ## What is landed, and what is not
 
 Landed: `src/lib/hosts/runners/suwatte/host.ts` (host + loader + types seam), `tests/unit/suwatte-runner.test.mjs`
 (4 tests, synthetic bundle so no third-party code is checked in), `scripts/suwatte-runner-spike.mjs`,
 and this document.
 
-Not landed: the `.stt` → `SourceProvider` adapter (browse, search, details, chapters, pages into the
-app's own shapes), installing a `.stt` from a Suwatte repository, and the same for PaperBack. Those
-are row 35/36's remaining half, and the host they need now exists.
+Landed since the first run of this spike: the `SourceProvider` adapter (`provider.ts`), the
+`suwatte` provider kind (`src/api/source.ts`, its label, source-mark namespacing and the history
+panel's name for it), and 7 tests.
+
+Not landed: **installing** a `.stt` from a Suwatte repository (fetch the bundle, store the row, boot
+the provider from the registry), and the same host for PaperBack. Nothing about that is blocked — the
+store/boot pattern portable packages already use fits, and the runner host it calls now exists.

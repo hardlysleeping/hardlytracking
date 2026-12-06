@@ -21,7 +21,16 @@
  * so they get two kinds: sharing `mihon` would make `providerFor` hand a dalvik id to
  * Suwayomi (first match wins) and every lookup would land on the wrong host.
  */
-export type ProviderKind = "mihon" | "dalvik" | "htserver" | "komga" | "local" | "archive" | "webdav";
+export type ProviderKind =
+  | "mihon"
+  | "dalvik"
+  | "htserver"
+  | "komga"
+  | "local"
+  | "archive"
+  | "webdav"
+  // A Suwatte runner (`.stt`, JavaScript in the worker) — its own id space, like every other host.
+  | "suwatte";
 
 export interface Source {
   /** Namespaced: `mihon:src:0`. */
@@ -266,7 +275,16 @@ export interface SourceProvider {
  * layer would drift the first time a kind is added, and the drift would show up as an extension that
  * installs and then never appears in Browse.
  */
-export const PROVIDER_KINDS: readonly ProviderKind[] = ["mihon", "dalvik", "htserver", "komga", "local", "archive", "webdav"];
+export const PROVIDER_KINDS: readonly ProviderKind[] = [
+  "mihon",
+  "dalvik",
+  "htserver",
+  "komga",
+  "local",
+  "archive",
+  "webdav",
+  "suwatte",
+];
 
 const KINDS: ProviderKind[] = [...PROVIDER_KINDS];
 
@@ -285,6 +303,7 @@ const LABELS: Record<ProviderKind, string> = {
   local: "On this device",
   archive: "Internet Archive",
   webdav: "WebDAV",
+  suwatte: "Suwatte",
 };
 
 export function providerLabel(kind: ProviderKind): string {
