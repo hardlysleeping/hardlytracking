@@ -106,6 +106,35 @@ Landed since the first run of this spike: the `SourceProvider` adapter (`provide
 `suwatte` provider kind (`src/api/source.ts`, its label, source-mark namespacing and the history
 panel's name for it), and 7 tests.
 
-Not landed: **installing** a `.stt` from a Suwatte repository (fetch the bundle, store the row, boot
-the provider from the registry), and the same host for PaperBack. Nothing about that is blocked — the
-store/boot pattern portable packages already use fits, and the runner host it calls now exists.
+## Install, and boot from the registry (2026-12-06, `172747a`)
+
+A `.stt` is neither an APK nor a portable package: no host remembers it and nothing sits on disk, so
+**the runner text is the install**. The extension row carries `{source, metadata}` in
+`InstalledExtension.runner` (`src/api/dalvik.ts`), which is what lets the app boot a source with no
+network.
+
+- `src/lib/hosts/runners/suwatte/install.ts` fetches the package (4 MB cap), checks it against the
+  `SourcePackage` shape and answers the row. In a browser build the fetch goes through `/api/repo`.
+- `installSuwatteEntry` boots the bundle **before** it writes the row — a broken update can never
+  replace a working install.
+- `worker.ts` is the host half of the worker: spawn, load, route the runner's own method names,
+  deadlines, named refusals. `worker/{core,protocol}.ts` grew a `runner`/`runnerCall` path beside the
+  portable one, with `runnerReady`/`runnerFailed` crossing the boundary.
+- `neutral.ts` answers `installRoute → suwatte-js`, so Suwatte rows get an Install button instead of
+  the "cannot run yet" badge.
+
+Three real gaps in `profile.ts`/`registry.ts` closed with it, each of which made the row look broken:
+`listExtensions()` dropped runner rows whenever an APK host registry existed (the row vanished from
+Installed the moment it was installed), `setExtensionEnabled` fell through to the dalvik branch (the
+switch did nothing), and `uninstallExtension` left the worker running. `spawnRunner` makes the
+registry boot testable without a browser.
+
+Measured live on the browser build at `:8460` against `ld3z.github.io/suwatte-sources`:
+panel said `Suwatte · JavaScript runners · 146 packages` → Install on LNORI → "8 installed", row
+`suwatte:en.ldez.lnori` with 264 180 B of runner text and metadata read from the bundle itself (site
+`lnori.com`) → LNORI in **Installed** → reload → still installed, no repo fetch → **Browse** lists it
+→ opening it returned real rows (Re:ZERO, Classroom of the Elite, Mushoku Tensei…).
+
+Not landed: the same install host for PaperBack (its bundle needs `Buffer`, `atob`, `Application` and
+`Cheerio` first), and the live tail past the source list — chapters/pages UI, the off/on switch and
+uninstall in the browser, which are covered by unit tests but not yet clicked through.

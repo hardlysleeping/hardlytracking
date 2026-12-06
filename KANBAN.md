@@ -111,7 +111,7 @@ each with `--workspace dir:<worktree>`.
 Phase A (27–33) is the only part that may run beside the T13 gate, because it is credential-free and
 needs no device. Everything else keeps the "nothing starts while a hard gate fails" rule.
 
-Landed 2026-12-03 (`25b94ef`): the Suwatte runner answers the `SourceProvider` seam. Proved through the app's own adapter on the live bundle: source, 40 popular items, a real search hit, details with author/status/url, 701 chapters, 51 page urls. A chapter id carries its manga (`suwatte:<manga>::<ch>`) because the runner needs both to fetch pages; read state is refused by name. Next for row 36: install a `.stt` from a Suwatte repository and boot it from the registry.
+Landed 2026-12-03 (`25b94ef`): the Suwatte runner answers the `SourceProvider` seam. Proved through the app's own adapter on the live bundle: source, 40 popular items, a real search hit, details with author/status/url, 701 chapters, 51 page urls. A chapter id carries its manga (`suwatte:<manga>::<ch>`) because the runner needs both to fetch pages; read state is refused by name. Row 36's install half landed 2026-12-06 (`172747a`) — see below.
 
 Landed 2026-12-03 (`5239b5c`): the Suwatte runner host. A real `.stt` runs in the worker and returns rows — `getSearchResults("naruto")` gave 40 items in ~450 ms; the contract is two async globals (`HttpClient`, `ObjectStore`), so no Aidoku-style sync problem. Text-to-code now has one named door (`worker/module-loader.ts`) shared by portable packages and runners; still no eval. PaperBack was measured and is a bigger shim (`Buffer`, `atob`, `Application`, `Cheerio`) — next card. Findings: `docs/suwatte-runner-spike.md`.
 
@@ -119,7 +119,9 @@ Landed 2026-12-03 (`713afd8`): the Aidoku WASM spike. A real `.aix` compiles (0.
 
 Landed 2026-12-03 (`1db24a2`): the Extensions screen reads all four ecosystems through one field. Aidoku/Suwatte/Paperback rows are projected into the existing list; `installRoute()` draws a badge naming the host that does not exist yet instead of an Install button, and `installEntry` refuses the same case. Proven live against `ld3z.github.io/suwatte-sources`: 145 packages read, rows drawn with zero Install buttons, official Mihon repository unchanged.
 
-Landed 2026-12-03 (`9c885df`): Suwatte list parser. The live catalogVersion 2 `sources.json` is read (`src/lib/repos/suwatte.ts`, fixture 145 sources), detection decides Suwatte by `path`/`environment` — before that check a live Suwatte list was read as a Paperback repository — and the pre-2 `runners` list is still refused by name. Not wired to install: a `.stt` needs the Suwatte JS host (row 36).
+Landed 2026-12-03 (`9c885df`): Suwatte list parser. The live catalogVersion 2 `sources.json` is read (`src/lib/repos/suwatte.ts`, fixture 145 sources), detection decides Suwatte by `path`/`environment` — before that check a live Suwatte list was read as a Paperback repository — and the pre-2 `runners` list is still refused by name. Install arrived 2026-12-06 (`172747a`, row 36): Suwatte rows draw an Install button and the installed runner boots from the saved row.
+
+Landed 2026-12-06 (`172747a`): Suwatte install. A `.stt` is the install — the runner text and its metadata live on the extension row, `installSuwatteEntry` boots the bundle before writing the row, and the registry boots runner rows on load without a repo fetch. Three gaps closed: `listExtensions` dropped runner rows when an APK host existed, the enable switch fell through to dalvik, uninstall left the worker running. Measured live at `:8460`: 146 packages offered, LNORI installed (264 180 B), survived a reload, appeared in Browse, returned real rows. 6 tests, tsc clean. Open: PaperBack's host, and clicking through chapters/pages, the switch and uninstall.
 
 T24 is on the board as `t_2ae97e10`, completed with the same evidence as this file. `src/api/**` and
 `src-tauri/**` were never touched by it, so it did not collide with T12/T17.
