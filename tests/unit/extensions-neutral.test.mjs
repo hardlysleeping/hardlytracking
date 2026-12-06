@@ -50,10 +50,10 @@ test("routing is the row's answer, and a host that does not exist is named", () 
   // Ours: one module this app runs itself.
   assert.equal(installRoute({ portable: {} }).host, "portable-js");
 
+  // A Suwatte runner is JavaScript in the worker this app already runs, so it installs.
   const suwatte = installRoute({ ecosystem: "suwatte" });
-  assert.equal(suwatte.host, null);
-  assert.equal(suwatte.label, "Suwatte");
-  assert.match(suwatte.missing, /no Suwatte JavaScript host yet/);
+  assert.equal(suwatte.host, "suwatte-js");
+  assert.equal(suwatte.missing, undefined);
 
   const aidoku = installRoute({ ecosystem: "aidoku" });
   assert.equal(aidoku.host, null);

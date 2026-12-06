@@ -44,6 +44,16 @@ export interface PortableFetchAnswer {
   bodyBase64: string;
 }
 
+/** What a Suwatte runner declares about itself, and what crosses the boundary on load. */
+export interface RunnerMetadataShape {
+  id: string;
+  name: string;
+  version: number | string;
+  website?: string;
+  languages?: string[];
+  rating?: number;
+}
+
 export interface PortableError {
   code: "unsupported" | "threw" | "timeout";
   message: string;
@@ -59,6 +69,12 @@ export type HostToWorker =
    * It is empty for a source with no configuration.
    */
   | { type: "load"; protocol: number; packageId: string; source: string; config?: Record<string, unknown> }
+  /**
+   * Load a Suwatte runner (`.stt`) instead of a portable package: same kind of text from a
+   * repository, but its own API, so calls cross as `runnerCall` with the runner's method names.
+   */
+  | { type: "runner"; protocol: number; packageId: string; source: string }
+  | { type: "runnerCall"; id: number; method: string; args: unknown[] }
   | { type: "call"; id: number; method: PortableMethod; args: unknown[] }
   | { type: "fetchResult"; id: number; ok: true; value: PortableFetchAnswer }
   | { type: "fetchResult"; id: number; ok: false; error: PortableError }
@@ -66,6 +82,8 @@ export type HostToWorker =
 
 export type WorkerToHost =
   | { type: "ready"; protocol: number; methods: PortableMethod[] }
+  | { type: "runnerReady"; protocol: number; metadata: RunnerMetadataShape; methods: string[] }
+  | { type: "runnerFailed"; error: PortableError }
   | { type: "failed"; error: PortableError }
   | { type: "result"; id: number; ok: true; value: unknown }
   | { type: "result"; id: number; ok: false; error: PortableError }

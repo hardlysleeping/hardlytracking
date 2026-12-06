@@ -131,6 +131,11 @@ function responseOf(url: string, response: RunnerResponse, body: string): Record
   };
 }
 
+/** The bridge a runner's free globals resolve to: `HttpClient` (its network) and `ObjectStore`. */
+export function runnerBridge(fetchImpl: RunnerFetch, store?: Map<string, unknown>) {
+  return { HttpClient: httpClientClass(fetchImpl), ObjectStore: objectStore(store) };
+}
+
 /** The `HttpClient` a runner constructs. Its paths resolve against the runner's own `baseUrl`. */
 function httpClientClass(fetchImpl: RunnerFetch) {
   return class HttpClient {
@@ -225,11 +230,7 @@ export async function loadRunner(source: string, deps: RunnerDeps): Promise<Load
   if (!/\bSourcePackage\b/.test(source)) {
     throw new Error("that bundle does not define SourcePackage — not a Suwatte runner");
   }
-  const bridge = {
-    HttpClient: httpClientClass(deps.fetch),
-    ObjectStore: objectStore(deps.store),
-  };
-  (globalThis as Record<string, unknown>)[BRIDGE] = bridge;
+  (globalThis as Record<string, unknown>)[BRIDGE] = runnerBridge(deps.fetch, deps.store);
   const module = (await importModule(asModule(source))) as { default?: RunnerBundle };
   const bundle = module.default;
   if (bundle === undefined || typeof bundle.bootstrap !== "function") {

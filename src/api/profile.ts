@@ -30,7 +30,11 @@ import { webdavEnabled, webdavSettings } from "../lib/webdav";
 import { ensurePinnedRepo } from "../lib/extensions/pinned-repo";
 import { portableRow, startPortable, type PortableInstallInput } from "../lib/extensions/portable-install";
 import { portableConfig, portableCoversKind } from "../lib/extensions/portable-config";
-import { createPortableProvider } from "../lib/extensions/portable-provider";
+import { createPortableProvider, type PortableRuntime } from "../lib/extensions/portable-provider";
+import { splitId } from "./source";
+import type { Source } from "./source";
+import { createSuwatteProvider } from "../lib/hosts/runners/suwatte/provider";
+import { openRunnerWorker, type OpenRunner } from "../lib/hosts/runners/suwatte/worker";
 
 export interface LibraryProfile {
   readonly kind: "device";
@@ -99,6 +103,11 @@ export interface LibraryProfile {
    * working version in place rather than replacing it with one that draws nothing.
    */
   installPortable(input: PortableInstallInput & { repoUrl?: string }): Promise<InstalledExtension>;
+  /**
+   * Install a Suwatte runner: the bundle is booted before the row is written, for the same reason a
+   * portable package is — a broken update must leave the working install in place.
+   */
+  installRunner(input: RunnerInstallInput): Promise<InstalledExtension>;
   /** Turn an installed extension on or off. Its row and its APK stay; its sources stop appearing. */
   setExtensionEnabled(extensionId: string, enabled: boolean): Promise<void>;
   /** Forget an extension: its row, and its sources with it. The APK is the host's to drop. */
@@ -114,6 +123,18 @@ export interface LibraryProfile {
   login(sourceId: string, options?: { loginUrl?: string | null }): Promise<LoginResult>;
 }
 
+/**
+ * A runner's channel is its own (`runnerCall`), so the portable runtime shape exists only to give the
+ * registry something to close when the extension is removed or switched off.
+ */
+function runnerRuntime(opened: OpenRunner): PortableRuntime {
+  return {
+    supports: () => false,
+    call: () => Promise.reject(new Error("this extension is a Suwatte runner; it answers the runner channel")),
+    close: () => opened.close(),
+  };
+}
+
 export const LOCAL_PROFILE_SLUG = "device://library";
 
 /** What a repository knows about an APK that the host cannot tell us. */
@@ -125,6 +146,20 @@ export interface InstallMeta {
   versionName?: string;
   versionCode?: number;
   enabled?: boolean;
+}
+
+/** What the repository and the index say about a runner, so its card and updates can name it. */
+export interface RunnerInstallInput {
+  packageId: string;
+  /** The index's name for it, which is what a person reads; the bundle's own name is the fallback. */
+  name?: string;
+  iconUrl?: string;
+  /** The `.stt` text. */
+  source: string;
+  metadata: { id: string; name: string; version: number | string; website?: string; languages?: string[]; rating?: number };
+  versionName?: string;
+  versionCode?: number;
+  repoUrl?: string;
 }
 
 export interface OpenProfileOptions {
@@ -193,9 +228,11 @@ export async function openLibraryProfile(options: OpenProfileOptions = {}): Prom
    * come from a host registry, which holds APKs only. */
   async function listExtensions(): Promise<InstalledExtension[]> {
     if (hostRegistry === null) return (await store.listExtensions()).map(row => row.extensionId === BUILTIN_SUWAYOMI_ID ? { ...row, enabled: suwayomiEnabled() } : row);
-    // A portable package is this device's own code, never the PC's, so it belongs on this side of the
-    // split even when the APK rows come from a host registry.
-    const own = (await store.listExtensions()).filter((row) => row.builtin === true || row.portable !== undefined);
+    // A portable package or a Suwatte runner is this device's own code, never the PC's, so it
+    // belongs on this side of the split even when the APK rows come from a host registry.
+    const own = (await store.listExtensions()).filter(
+      (row) => row.builtin === true || row.portable !== undefined || row.runner !== undefined,
+    );
     return [...own.map(row => row.extensionId === BUILTIN_SUWAYOMI_ID ? { ...row, enabled: suwayomiEnabled() } : row), ...(await hostRegistry.list())];
   }
 
@@ -431,6 +468,60 @@ export async function openLibraryProfile(options: OpenProfileOptions = {}): Prom
       registry.portable.set(input.manifest.id, { provider, runtime: started.runtime });
       return row;
     },
+    async installRunner(input): Promise<InstalledExtension> {
+      // Boot first, as with a portable package: a bundle that will not start must not replace a
+      // working install with a row that can never answer.
+      const opened = await openRunnerWorker({ packageId: input.packageId, source: input.source });
+      const provider = createSuwatteProvider({ kind: "suwatte", packageId: input.packageId, runtime: opened.runtime });
+      let sources: Source[];
+      try {
+        sources = await provider.sources();
+      } catch (error) {
+        opened.close();
+        throw error;
+      }
+      // The bundle is the truth about itself: its `SourceMetadata` is what the card and the source row
+      // should say, and the index's entry only supplies the version the repository published.
+      const metadata = {
+        id: opened.runtime.id,
+        name: opened.runtime.name,
+        version: input.metadata.version,
+        ...(opened.runtime.website === undefined ? {} : { website: opened.runtime.website }),
+        ...(opened.runtime.lang === undefined ? {} : { languages: [opened.runtime.lang] }),
+        ...(opened.runtime.nsfw === true ? { rating: 2 } : {}),
+      };
+      const row: InstalledExtension = {
+        extensionId: `suwatte:${input.packageId}`,
+        packageId: input.packageId,
+        name: input.name ?? metadata.name,
+        sources: sources.map((source) => {
+          const { native } = splitId(source.id);
+          const entry: { id: string; name: string; lang?: string } = { id: native, name: source.name };
+          if (source.lang !== undefined) entry.lang = source.lang;
+          return entry;
+        }),
+        enabled: true,
+        versionName: input.versionName ?? String(input.metadata.version),
+        runner: { source: input.source, metadata },
+      };
+      if (typeof input.versionCode === "number") row.versionCode = input.versionCode;
+      if (input.iconUrl !== undefined) row.iconUrl = input.iconUrl;
+      if (input.repoUrl !== undefined) row.repoUrl = input.repoUrl;
+      await store.putExtension(row);
+
+      // Swap, never shadow: two providers of one kind would answer the same ids, and `providerFor`
+      // keeps whichever came first.
+      const previous = registry.portable.get(input.packageId);
+      if (previous !== undefined) {
+        const at = providers.indexOf(previous.provider);
+        if (at >= 0) providers.splice(at, 1);
+        previous.runtime.close?.();
+        registry.portable.delete(input.packageId);
+      }
+      providers.push(provider);
+      registry.portable.set(input.packageId, { provider, runtime: runnerRuntime(opened) });
+      return row;
+    },
     async setExtensionEnabled(extensionId: string, enabled: boolean): Promise<void> {
       // A portable package has no host to tell and no APK to keep: its provider is a worker this
       // profile owns, so the switch either starts one or stops one.
@@ -461,6 +552,30 @@ export async function openLibraryProfile(options: OpenProfileOptions = {}): Prom
         });
         providers.push(provider);
         registry.portable.set(portableRow.packageId, { provider, runtime: started.runtime });
+        return;
+      }
+      // A Suwatte runner is a row and a worker of ours too, the same as a portable package: its text
+      // stays on the row, so the switch either starts a worker or stops one, with no repository in it.
+      const runnerRow = (await store.listExtensions()).find(
+        (row) => row.extensionId === extensionId && row.runner !== undefined,
+      );
+      if (runnerRow?.runner !== undefined) {
+        await store.putExtension({ ...runnerRow, enabled });
+        const live = registry.portable.get(runnerRow.packageId);
+        if (!enabled) {
+          if (live !== undefined) {
+            const at = providers.indexOf(live.provider);
+            if (at >= 0) providers.splice(at, 1);
+            live.runtime.close?.();
+            registry.portable.delete(runnerRow.packageId);
+          }
+          return;
+        }
+        if (live !== undefined) return;
+        const opened = await openRunnerWorker({ packageId: runnerRow.packageId, source: runnerRow.runner.source });
+        const provider = createSuwatteProvider({ kind: "suwatte", packageId: runnerRow.packageId, runtime: opened.runtime });
+        providers.push(provider);
+        registry.portable.set(runnerRow.packageId, { provider, runtime: runnerRuntime(opened) });
         return;
       }
       // A built-in has no host to tell: its provider reads this flag on the next call.
@@ -512,10 +627,10 @@ export async function openLibraryProfile(options: OpenProfileOptions = {}): Prom
       // There is nothing to uninstall: the code is in the app. Refusing keeps a stray call from
       // deleting a row that would be re-seeded on the next launch and look like a bug.
       if (isBuiltin(extensionId)) throw new Error(`${extensionId} is built in; disable it instead`);
-      // A portable package is a row and a worker of ours: forgetting it is deleting the code, which
-      // is exactly what "uninstall" means for a source that never had an APK.
+      // A portable package or a Suwatte runner is a row and a worker of ours: forgetting it is
+      // deleting the code, which is exactly what "uninstall" means for a source that never had an APK.
       const portableLeaving = await store.getExtension(extensionId);
-      if (portableLeaving?.portable !== undefined) {
+      if (portableLeaving?.portable !== undefined || portableLeaving?.runner !== undefined) {
         const live = registry.portable.get(portableLeaving.packageId);
         if (live !== undefined) {
           const at = providers.indexOf(live.provider);

@@ -21,6 +21,8 @@
  * inside the worker where the boundary is.
  */
 import { importModule } from "./module-loader";
+import { asModule, runnerBridge } from "../../hosts/runners/suwatte/host";
+import type { RunnerMetadataShape } from "./protocol";
 import type { HostToWorker, PortableError, PortableFetchAnswer, PortableMethod, WorkerToHost } from "./protocol";
 
 /** The methods a package may implement; `sources` is required, the rest are found by inspection. */
@@ -141,6 +143,68 @@ export function createWorkerCore(options: WorkerCoreOptions): WorkerCore {
     }
   }
 
+  /**
+   * Load a Suwatte runner into this worker.
+   *
+   * A runner is text from a repository like a portable package, so it comes through the same door
+   * (`importModule`) and is given the two globals it expects. It is bootstrapped here, and its own
+   * method names are routed back by `callRunner` — the host never sees runner code, only answers.
+   */
+  let runner: Record<string, (...args: unknown[]) => unknown> | null = null;
+  let runnerMethods = new Set<string>();
+
+  async function loadRunnerBundle(source: string, id: string, metadataId?: string): Promise<void> {
+    packageId = metadataId ?? id;
+    try {
+      (globalThis as Record<string, unknown>).__hardlytrackingRunner = runnerBridge(async (request) => {
+        const response = await api.fetch({
+          url: request.url,
+          ...(request.method === undefined ? {} : { method: request.method }),
+          ...(request.headers === undefined ? {} : { headers: request.headers }),
+          ...(request.body === undefined ? {} : { body: request.body }),
+        });
+        return { status: response.status, headers: response.headers, body: await response.text() };
+      });
+      const module = await importModule(asModule(source));
+      const bundle = module.default as
+        | { SourceMetadata?: RunnerMetadataShape; bootstrap?: () => unknown }
+        | undefined;
+      if (bundle === undefined || typeof bundle.bootstrap !== "function") {
+        throw new Error("that bundle has no bootstrap() — the Suwatte runtime it was built for is not this one");
+      }
+      const metadata: RunnerMetadataShape = bundle.SourceMetadata ?? { id: packageId, name: packageId, version: 0 };
+      const instance = bundle.bootstrap() as Record<string, unknown>;
+      runner = instance as Record<string, (...args: unknown[]) => unknown>;
+      runnerMethods = new Set(
+        Object.getOwnPropertyNames(Object.getPrototypeOf(instance)).filter(
+          (name) => name !== "constructor" && typeof instance[name] === "function",
+        ),
+      );
+      options.post({ type: "runnerReady", protocol: 1, metadata, methods: [...runnerMethods] });
+    } catch (error) {
+      runner = null;
+      runnerMethods = new Set();
+      options.post({ type: "runnerFailed", error: errorOf(error, "threw") });
+    }
+  }
+
+  async function callRunner(id: number, method: string, args: unknown[]): Promise<void> {
+    if (runner === null) {
+      options.post({ type: "result", id, ok: false, error: { code: "threw", message: "the runner is not loaded" } });
+      return;
+    }
+    const fn = runner[method];
+    if (typeof fn !== "function") {
+      options.post({ type: "result", id, ok: false, error: { code: "unsupported", message: `${packageId} has no ${method}()` } });
+      return;
+    }
+    try {
+      options.post({ type: "result", id, ok: true, value: await fn.apply(runner, args) });
+    } catch (error) {
+      options.post({ type: "result", id, ok: false, error: errorOf(error, "threw") });
+    }
+  }
+
   async function call(id: number, method: PortableMethod, args: unknown[]): Promise<void> {
     if (provider === null) {
       options.post({ type: "result", id, ok: false, error: { code: "threw", message: "the package is not loaded" } });
@@ -186,6 +250,12 @@ export function createWorkerCore(options: WorkerCoreOptions): WorkerCore {
         case "load":
           void load(message.source, message.packageId, "0", message.config ?? {});
           return;
+        case "runner":
+          void loadRunnerBundle(message.source, message.packageId);
+          return;
+        case "runnerCall":
+          void callRunner(message.id, message.method, message.args);
+          return;
         case "call":
           void call(message.id, message.method, message.args);
           return;
@@ -195,6 +265,8 @@ export function createWorkerCore(options: WorkerCoreOptions): WorkerCore {
           return;
         case "dispose":
           provider = null;
+          runner = null;
+          runnerMethods = new Set();
           for (const [, waiting] of pending) waiting.reject(new Error("the extension was closed"));
           pending.clear();
           return;

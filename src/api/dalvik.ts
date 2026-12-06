@@ -531,6 +531,18 @@ export interface InstalledExtension {
     /** The host API it was built against. */
     hostApi: number;
   };
+  /**
+   * A Suwatte runner's own bundle, kept on the row the way an APK and a `provider.js` are.
+   *
+   * A runner has no host that remembers it and no package file on disk: the `.stt` text *is* the
+   * install, and keeping it here is what lets the app boot the source with no network. The metadata
+   * travels with it so the Extensions card can name what it is without booting the bundle.
+   */
+  runner?: {
+    /** The `.stt` text, as the repository served it. */
+    source: string;
+    metadata: { id: string; name: string; version: number | string; website?: string; languages?: string[]; rating?: number };
+  };
 }
 
 /**

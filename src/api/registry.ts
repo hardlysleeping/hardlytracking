@@ -39,6 +39,8 @@ import type { LibraryStore } from "../lib/db/store";
 import type { CookieJar } from "../lib/webview/store";
 import { wirePreferences } from "../lib/extensions/prefs";
 import { createPortableProvider, type PortableRuntime } from "../lib/extensions/portable-provider";
+import { createSuwatteProvider } from "../lib/hosts/runners/suwatte/provider";
+import { openRunnerWorker } from "../lib/hosts/runners/suwatte/worker";
 import { portableConfig, portableCoversKind } from "../lib/extensions/portable-config";
 import { openPortableWorker, type WorkerLike } from "../lib/extensions/worker/portable-worker";
 
@@ -55,6 +57,11 @@ export interface RegistryConfig {
   dalvikBase?: string | null;
   /** Probe override, so a test can hand the registry a stub host. */
   fetchImpl?: typeof fetch;
+  /**
+   * Worker spawn override for saved Suwatte runners, so a test can boot one without a browser
+   * `Worker`; the browser path and the test path then run the same loader.
+   */
+  spawnRunner?: () => WorkerLike;
   /**
    * Whether the built-in archive.org extension is on. `undefined` means yes, so a test that does not
    * care about the switch still gets the provider.
@@ -362,6 +369,34 @@ export async function createProviders(config: RegistryConfig): Promise<ProviderS
       });
       providers.push(provider);
       portable.set(row.packageId, { provider, runtime });
+    } catch (error) {
+      warnings.push(`${row.name ?? row.packageId}: ${error instanceof Error ? error.message : String(error)}`);
+    }
+  }
+
+  /**
+   * Suwatte runners. The bundle is on the row, so this is reading saved text rather than a handshake,
+   * and one that fails to start is a warning naming it — never a boot that fails.
+   */
+  for (const row of installedRows) {
+    if (row.runner === undefined) continue;
+    if (row.enabled === false) continue;
+    try {
+      const opened = await openRunnerWorker({
+        packageId: row.packageId,
+        source: row.runner.source,
+        ...(config.spawnRunner === undefined ? {} : { spawn: config.spawnRunner }),
+      });
+      const provider = createSuwatteProvider({ kind: "suwatte", packageId: row.packageId, runtime: opened.runtime });
+      providers.push(provider);
+      portable.set(row.packageId, {
+        provider,
+        runtime: {
+          supports: () => false,
+          call: () => Promise.reject(new Error("this extension is a Suwatte runner; it answers the runner channel")),
+          close: () => opened.close(),
+        },
+      });
     } catch (error) {
       warnings.push(`${row.name ?? row.packageId}: ${error instanceof Error ? error.message : String(error)}`);
     }
