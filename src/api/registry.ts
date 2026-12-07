@@ -39,8 +39,8 @@ import type { LibraryStore } from "../lib/db/store";
 import type { CookieJar } from "../lib/webview/store";
 import { wirePreferences } from "../lib/extensions/prefs";
 import { createPortableProvider, type PortableRuntime } from "../lib/extensions/portable-provider";
-import { createSuwatteProvider } from "../lib/hosts/runners/suwatte/provider";
-import { openRunnerWorker } from "../lib/hosts/runners/suwatte/worker";
+import { createRunnerProvider, runtimeWithLang } from "../lib/hosts/runners/provider";
+import { openRunnerWorker } from "../lib/hosts/runners/runner-worker";
 import { portableConfig, portableCoversKind } from "../lib/extensions/portable-config";
 import { openPortableWorker, type WorkerLike } from "../lib/extensions/worker/portable-worker";
 
@@ -375,25 +375,29 @@ export async function createProviders(config: RegistryConfig): Promise<ProviderS
   }
 
   /**
-   * Suwatte runners. The bundle is on the row, so this is reading saved text rather than a handshake,
-   * and one that fails to start is a warning naming it — never a boot that fails.
+   * JavaScript runners (Suwatte `.stt`, Paperback `index.js`). The bundle is on the row, so this is
+   * reading saved text rather than a handshake, and one that fails to start is a warning naming it —
+   * never a boot that fails.
    */
   for (const row of installedRows) {
     if (row.runner === undefined) continue;
     if (row.enabled === false) continue;
+    const format = row.runner.format ?? "suwatte";
     try {
       const opened = await openRunnerWorker({
         packageId: row.packageId,
         source: row.runner.source,
+        format,
         ...(config.spawnRunner === undefined ? {} : { spawn: config.spawnRunner }),
       });
-      const provider = createSuwatteProvider({ kind: "suwatte", packageId: row.packageId, runtime: opened.runtime });
+      const runtime = runtimeWithLang(opened.runtime, row.runner.metadata.languages?.[0]);
+      const provider = createRunnerProvider(format, row.packageId, runtime);
       providers.push(provider);
       portable.set(row.packageId, {
         provider,
         runtime: {
           supports: () => false,
-          call: () => Promise.reject(new Error("this extension is a Suwatte runner; it answers the runner channel")),
+          call: () => Promise.reject(new Error("this extension is a JavaScript runner; it answers the runner channel")),
           close: () => opened.close(),
         },
       });

@@ -12,6 +12,7 @@ import { installOnHtServer, setHtServerExtensionEnabled, uninstallOnHtServer } f
 import { downloadApk, loadRepository, type Repository } from "../lib/extensions/repository";
 import { installRoute } from "../lib/extensions/neutral";
 import { downloadRunnerSource } from "../lib/hosts/runners/suwatte/install";
+import { downloadPaperbackSource } from "../lib/hosts/runners/paperback/install";
 import { isPinnedRepo } from "../lib/extensions/pinned-repo";
 import { downloadPortableSource } from "../lib/extensions/portable-install";
 import { listDeviceExtensions, readDeviceExtensionApk } from "../lib/extensions/device";
@@ -665,6 +666,33 @@ class LibraryState {
     return installed;
   }
 
+  /**
+   * Install one Paperback source: fetch its `index.js`, boot it, keep the text on the row.
+   *
+   * Same rule as a Suwatte runner — the bundle is booted before the row is written, so a source that
+   * cannot start leaves the working install alone.
+   */
+  async installPaperbackEntry(entry: ExtensionEntry, repoUrl: string): Promise<InstalledExtension> {
+    if (this.profile === null) throw new Error(this.notOpenMessage);
+    const source = await downloadPaperbackSource(entry.apkUrl, entry.pkg);
+    const installed = await this.profile.installRunner({
+      packageId: entry.pkg,
+      name: entry.name,
+      source,
+      format: "paperback",
+      // A PaperBack bundle's own `langCode` is a flag emoji; the index's language is the real code.
+      ...(entry.sources[0]?.lang === undefined || entry.sources[0].lang === "" ? {} : { lang: entry.sources[0].lang }),
+      metadata: { id: entry.pkg, name: entry.name, version: entry.versionCode },
+      versionName: entry.version,
+      versionCode: entry.versionCode,
+      ...(entry.iconUrl === undefined ? {} : { iconUrl: entry.iconUrl }),
+      ...(repoUrl === "" ? {} : { repoUrl }),
+    });
+    this.extensions = await this.profile.listExtensions();
+    await this.loadSources();
+    return installed;
+  }
+
   /** The entries of a repository, read once and kept for the session. */
   async repoEntries(url: string): Promise<ExtensionEntry[]> {
     const cached = this.indexes.get(url);
@@ -687,8 +715,10 @@ class LibraryState {
     // An Aidoku `.aix`, a Suwatte `.stt` or a Paperback `index.js` has no host in this build. The
     // screen hides the button, and this refuses the call too: one guard, in one place, so a deep
     // link or a restored row cannot install a package that can never run.
-    // A Suwatte runner is JavaScript in the worker this app already runs: its own install path.
+    // A Suwatte or Paperback runner is JavaScript in the worker this app already runs: its own
+    // install path, because the two bundle formats are loaded by different hosts.
     if (entry.ecosystem === "suwatte") return this.installSuwatteEntry(entry, repoUrl);
+    if (entry.ecosystem === "paperback") return this.installPaperbackEntry(entry, repoUrl);
     const route = installRoute(entry);
     if (route.host === null) throw new Error(`${entry.name} is ${route.missing ?? "a package this build cannot run"}`);
     const profile = this.profile;
