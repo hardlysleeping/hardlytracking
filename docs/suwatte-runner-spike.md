@@ -135,6 +135,12 @@ panel said `Suwatte · JavaScript runners · 146 packages` → Install on LNORI 
 `lnori.com`) → LNORI in **Installed** → reload → still installed, no repo fetch → **Browse** lists it
 → opening it returned real rows (Re:ZERO, Classroom of the Elite, Mushoku Tensei…).
 
+The tail was clicked through on the same build, in a disposable browser pass: a title opens its panel
+in place (Re:ZERO, author, `SOURCE: SUWATTE`, 28 chapter rows), the switch takes the source out of
+Browse and stays off across a reload, and Uninstall leaves no row behind — before or after a reload —
+and Browse stops listing it. The two `404`s on a repository add are the URL candidate order
+(`index.json`, `index.min.json`, then `sources.json`), not a fault.
+
 Not landed: the same install host for PaperBack (its bundle needs `Buffer`, `atob`, `Application` and
-`Cheerio` first), and the live tail past the source list — chapters/pages UI, the off/on switch and
-uninstall in the browser, which are covered by unit tests but not yet clicked through.
+`Cheerio` first), and the pages/reader step for a `suwatte:*` chapter — chapters list, but no page has
+been opened through the reader yet.
