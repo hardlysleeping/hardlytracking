@@ -5,8 +5,7 @@
  * they are size-capped before they are kept, and they are fetched through the app's own proxy when
  * this build has a server. A runner that will not fetch is not installed.
  */
-import { hasLocalServer, withToken } from "../../../host";
-import { repoProxyUrl } from "../../../extensions/repository";
+import { runnerSourceUrl } from "../source-url";
 
 /**
  * The largest `.stt` this app will run.
@@ -15,10 +14,6 @@ import { repoProxyUrl } from "../../../extensions/repository";
  * target. Refused with the size in the message, so a publisher sees what happened.
  */
 export const RUNNER_SOURCE_LIMIT_BYTES = 4 * 1024 * 1024;
-
-export function runnerSourceUrl(target: string): string {
-  return hasLocalServer() ? repoProxyUrl(target) : withToken(target);
-}
 
 export async function downloadRunnerSource(
   packageUrl: string,

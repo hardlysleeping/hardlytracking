@@ -22,6 +22,7 @@
  */
 import { importModule } from "./module-loader";
 import { asModule, runnerBridge } from "../../hosts/runners/suwatte/host";
+import { loadPaperback } from "../../hosts/runners/paperback/host";
 import type { RunnerMetadataShape } from "./protocol";
 import type { HostToWorker, PortableError, PortableFetchAnswer, PortableMethod, WorkerToHost } from "./protocol";
 
@@ -143,19 +144,49 @@ export function createWorkerCore(options: WorkerCoreOptions): WorkerCore {
     }
   }
 
-  /**
-   * Load a Suwatte runner into this worker.
-   *
-   * A runner is text from a repository like a portable package, so it comes through the same door
-   * (`importModule`) and is given the two globals it expects. It is bootstrapped here, and its own
-   * method names are routed back by `callRunner` — the host never sees runner code, only answers.
-   */
   let runner: Record<string, (...args: unknown[]) => unknown> | null = null;
   let runnerMethods = new Set<string>();
 
-  async function loadRunnerBundle(source: string, id: string, metadataId?: string): Promise<void> {
-    packageId = metadataId ?? id;
+  /**
+   * Load a JavaScript runner into this worker.
+   *
+   * A runner is text from a repository like a portable package, so it comes through the same door
+   * (`importModule`) and is given the global it expects. It is bootstrapped here, and its own method
+   * names are routed back by `callRunner` — the host never sees runner code, only answers.
+   *
+   * Two dialects share the channel and differ only in what the text needs:
+   *
+   * - **suwatte** — a `SourcePackage` with `bootstrap()`, and two globals (`HttpClient`, `ObjectStore`).
+   * - **paperback** — a source object that needs `initialise()` to register its interceptors, and one
+   *   global (`Application`). It reads page bytes, not text, so its requests keep the bytes.
+   */
+  async function loadRunnerBundle(
+    source: string,
+    id: string,
+    format: "suwatte" | "paperback" = "suwatte",
+  ): Promise<void> {
+    packageId = id;
     try {
+      if (format === "paperback") {
+        // The bytes are what a Paperback source parses: its bundled Cheerio decodes an ArrayBuffer,
+        // and re-encoding a decoded string loses anything that is not UTF-8.
+        const loaded = await loadPaperback(source, {
+          fetch: async (request) => {
+            const answer = await api.fetch({
+              url: request.url,
+              ...(request.method === undefined ? {} : { method: request.method }),
+              ...(request.headers === undefined ? {} : { headers: request.headers }),
+              ...(request.body === undefined ? {} : { body: request.body }),
+            });
+            return { status: answer.status, headers: answer.headers, body: "", bytes: await answer.bytes() };
+          },
+        });
+        packageId = loaded.metadata.id;
+        runner = loaded.source as unknown as Record<string, (...args: unknown[]) => unknown>;
+        runnerMethods = new Set(loaded.methods);
+        options.post({ type: "runnerReady", protocol: 1, metadata: loaded.metadata, methods: [...runnerMethods] });
+        return;
+      }
       (globalThis as Record<string, unknown>).__hardlytrackingRunner = runnerBridge(async (request) => {
         const response = await api.fetch({
           url: request.url,
@@ -251,7 +282,7 @@ export function createWorkerCore(options: WorkerCoreOptions): WorkerCore {
           void load(message.source, message.packageId, "0", message.config ?? {});
           return;
         case "runner":
-          void loadRunnerBundle(message.source, message.packageId);
+          void loadRunnerBundle(message.source, message.packageId, message.format ?? "suwatte");
           return;
         case "runnerCall":
           void callRunner(message.id, message.method, message.args);
