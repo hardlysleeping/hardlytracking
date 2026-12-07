@@ -532,14 +532,20 @@ export interface InstalledExtension {
     hostApi: number;
   };
   /**
-   * A Suwatte runner's own bundle, kept on the row the way an APK and a `provider.js` are.
+   * A JavaScript runner's own bundle, kept on the row the way an APK and a `provider.js` are.
    *
-   * A runner has no host that remembers it and no package file on disk: the `.stt` text *is* the
-   * install, and keeping it here is what lets the app boot the source with no network. The metadata
-   * travels with it so the Extensions card can name what it is without booting the bundle.
+   * A runner has no host that remembers it and no package file on disk: the `.stt`/`index.js` text
+   * *is* the install, and keeping it here is what lets the app boot the source with no network. The
+   * metadata travels with it so the Extensions card can name what it is without booting the bundle.
    */
   runner?: {
-    /** The `.stt` text, as the repository served it. */
+    /**
+     * Which bundle dialect `source` is written in.
+     *
+     * Absent means Suwatte: every row written before Paperback existed is one.
+     */
+    format?: "suwatte" | "paperback";
+    /** The bundle text, as the repository served it. */
     source: string;
     metadata: { id: string; name: string; version: number | string; website?: string; languages?: string[]; rating?: number };
   };

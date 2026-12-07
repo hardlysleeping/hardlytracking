@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import { createWorkerCore } from "../../src/lib/extensions/worker/core.ts";
-import { openRunnerWorker } from "../../src/lib/hosts/runners/suwatte/worker.ts";
+import { openRunnerWorker } from "../../src/lib/hosts/runners/runner-worker.ts";
 import { createSuwatteProvider } from "../../src/lib/hosts/runners/suwatte/provider.ts";
 
 /**

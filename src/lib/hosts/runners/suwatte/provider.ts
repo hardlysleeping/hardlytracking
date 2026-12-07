@@ -33,19 +33,15 @@ import {
   type SourceProvider,
 } from "../../../../api/source";
 import type { RunnerChapter, RunnerContent, RunnerPage, SuwatteSource } from "./host";
+import type { RunnerRuntime } from "../types";
 
-/** The smallest surface the provider needs from a loaded runner. A fake one is enough to test it. */
-export interface SuwatteRunnerRuntime {
-  /** `SourceMetadata.id` — the runner's own identity, used for the source row. */
-  id: string;
-  name: string;
-  lang?: string;
-  website?: string;
-  nsfw?: boolean;
-  /** Which methods this runner defines, so an absent one is absent instead of throwing on tap. */
-  supports(method: string): boolean;
-  call<T>(method: string, args: readonly unknown[]): Promise<T>;
-}
+/**
+ * The smallest surface the provider needs from a loaded runner. A fake one is enough to test it.
+ *
+ * Both formats present this same shape (`runners/types.ts`), so a provider never learns which
+ * worker answered it.
+ */
+export type SuwatteRunnerRuntime = RunnerRuntime;
 
 export interface SuwatteProviderOptions {
   /** The namespace every id is emitted under. `suwatte`, and only `suwatte`. */

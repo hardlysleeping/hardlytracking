@@ -30,7 +30,9 @@ export type ProviderKind =
   | "archive"
   | "webdav"
   // A Suwatte runner (`.stt`, JavaScript in the worker) — its own id space, like every other host.
-  | "suwatte";
+  | "suwatte"
+  // A Paperback source (`index.js`, also JavaScript in the worker, but a different bundle contract).
+  | "paperback";
 
 export interface Source {
   /** Namespaced: `mihon:src:0`. */
@@ -284,6 +286,7 @@ export const PROVIDER_KINDS: readonly ProviderKind[] = [
   "archive",
   "webdav",
   "suwatte",
+  "paperback",
 ];
 
 const KINDS: ProviderKind[] = [...PROVIDER_KINDS];
@@ -304,6 +307,7 @@ const LABELS: Record<ProviderKind, string> = {
   archive: "Internet Archive",
   webdav: "WebDAV",
   suwatte: "Suwatte",
+  paperback: "Paperback",
 };
 
 export function providerLabel(kind: ProviderKind): string {

@@ -70,10 +70,11 @@ export type HostToWorker =
    */
   | { type: "load"; protocol: number; packageId: string; source: string; config?: Record<string, unknown> }
   /**
-   * Load a Suwatte runner (`.stt`) instead of a portable package: same kind of text from a
-   * repository, but its own API, so calls cross as `runnerCall` with the runner's method names.
+   * Load a JavaScript runner instead of a portable package: same kind of text from a repository, but
+   * its own API, so calls cross as `runnerCall` with the runner's method names. `format` names the
+   * dialect — a Suwatte `.stt` bootstraps a `SourcePackage`, a Paperback `index.js` exports a source.
    */
-  | { type: "runner"; protocol: number; packageId: string; source: string }
+  | { type: "runner"; protocol: number; packageId: string; source: string; format?: "suwatte" | "paperback" }
   | { type: "runnerCall"; id: number; method: string; args: unknown[] }
   | { type: "call"; id: number; method: PortableMethod; args: unknown[] }
   | { type: "fetchResult"; id: number; ok: true; value: PortableFetchAnswer }

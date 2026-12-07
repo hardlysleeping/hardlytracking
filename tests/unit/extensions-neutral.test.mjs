@@ -59,9 +59,9 @@ test("routing is the row's answer, and a host that does not exist is named", () 
   assert.equal(aidoku.host, null);
   assert.match(aidoku.missing, /no Aidoku WASM host yet/);
 
-  const paperback = installRoute({ ecosystem: "paperback" });
-  assert.equal(paperback.host, null);
-  assert.match(paperback.missing, /no Paperback JavaScript host yet/);
+  // PaperBack used to be hostless too; its host landed, so it routes like Suwatte now.
+  assert.deepEqual(installRoute({ ecosystem: "paperback" }), { host: "paperback-js" });
+  assert.deepEqual(installRoute({ ecosystem: "suwatte" }), { host: "suwatte-js" });
 });
 
 test("a repository of any ecosystem loads through the one field", async () => {

@@ -23,7 +23,7 @@ import type { ExtensionEntry } from "./index";
 export type EcosystemKind = Exclude<RepoKind, "portable">;
 
 /** Where a row's bytes would be installed, when this build has somewhere to put them. */
-export type InstallHost = "dalvik" | "portable-js" | "suwatte-js";
+export type InstallHost = "dalvik" | "portable-js" | "suwatte-js" | "paperback-js";
 
 export interface InstallRoute {
   /** `null` means nothing in this build can run the package yet. */
@@ -40,11 +40,6 @@ const MISSING: Record<string, { label: string; missing: string }> = {
     missing:
       "an Aidoku source (.aix): this build has no Aidoku WASM host yet, so the list can be read but the package cannot run",
   },
-  paperback: {
-    label: "Paperback",
-    missing:
-      "a Paperback source (index.js): this build has no Paperback JavaScript host yet, so the list can be read but the package cannot run",
-  },
 };
 
 /**
@@ -57,8 +52,10 @@ export function installRoute(entry: { ecosystem?: RepoKind; portable?: unknown }
   if (entry.portable !== undefined) return { host: "portable-js" };
   const ecosystem = entry.ecosystem;
   if (ecosystem === undefined || ecosystem === "mihon") return { host: "dalvik" };
-  // A Suwatte runner is JavaScript in the worker this app already has: it installs like any other.
+  // A Suwatte or Paperback runner is JavaScript in the worker this app already has: it installs
+  // like any other, through its own format's loader.
   if (ecosystem === "suwatte") return { host: "suwatte-js" };
+  if (ecosystem === "paperback") return { host: "paperback-js" };
   const known = MISSING[ecosystem];
   if (known === undefined) {
     return { host: null, label: ecosystem, missing: `${ecosystem} packages cannot run in this build` };

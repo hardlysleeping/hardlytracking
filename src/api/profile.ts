@@ -33,8 +33,8 @@ import { portableConfig, portableCoversKind } from "../lib/extensions/portable-c
 import { createPortableProvider, type PortableRuntime } from "../lib/extensions/portable-provider";
 import { splitId } from "./source";
 import type { Source } from "./source";
-import { createSuwatteProvider } from "../lib/hosts/runners/suwatte/provider";
-import { openRunnerWorker, type OpenRunner } from "../lib/hosts/runners/suwatte/worker";
+import { createRunnerProvider, runtimeWithLang } from "../lib/hosts/runners/provider";
+import { openRunnerWorker, type OpenRunner, type RunnerFormat } from "../lib/hosts/runners/runner-worker";
 
 export interface LibraryProfile {
   readonly kind: "device";
@@ -130,7 +130,7 @@ export interface LibraryProfile {
 function runnerRuntime(opened: OpenRunner): PortableRuntime {
   return {
     supports: () => false,
-    call: () => Promise.reject(new Error("this extension is a Suwatte runner; it answers the runner channel")),
+    call: () => Promise.reject(new Error("this extension is a JavaScript runner; it answers the runner channel")),
     close: () => opened.close(),
   };
 }
@@ -154,8 +154,17 @@ export interface RunnerInstallInput {
   /** The index's name for it, which is what a person reads; the bundle's own name is the fallback. */
   name?: string;
   iconUrl?: string;
-  /** The `.stt` text. */
+  /** The bundle text: a Suwatte `.stt`, or a Paperback `index.js`. */
   source: string;
+  /** Which dialect the text is written in. Absent is Suwatte, the only format there used to be. */
+  format?: RunnerFormat;
+  /**
+   * The repository's language code (`en`), from the index.
+   *
+   * A PaperBack source's own `langCode` is a flag emoji, so the index is the only place a real code
+   * comes from; a Suwatte bundle declares its own and this is ignored for it.
+   */
+  lang?: string;
   metadata: { id: string; name: string; version: number | string; website?: string; languages?: string[]; rating?: number };
   versionName?: string;
   versionCode?: number;
@@ -469,10 +478,14 @@ export async function openLibraryProfile(options: OpenProfileOptions = {}): Prom
       return row;
     },
     async installRunner(input): Promise<InstalledExtension> {
+      const format = input.format ?? "suwatte";
       // Boot first, as with a portable package: a bundle that will not start must not replace a
       // working install with a row that can never answer.
-      const opened = await openRunnerWorker({ packageId: input.packageId, source: input.source });
-      const provider = createSuwatteProvider({ kind: "suwatte", packageId: input.packageId, runtime: opened.runtime });
+      const opened = await openRunnerWorker({ packageId: input.packageId, source: input.source, format });
+      // A Suwatte bundle declares its own `languages`; a Paperback one cannot (its `langCode` is a
+      // flag emoji), so the repository's code is used when the bundle has none.
+      const runtime = runtimeWithLang(opened.runtime, input.lang ?? input.metadata.languages?.[0]);
+      const provider = createRunnerProvider(format, input.packageId, runtime);
       let sources: Source[];
       try {
         sources = await provider.sources();
@@ -480,18 +493,18 @@ export async function openLibraryProfile(options: OpenProfileOptions = {}): Prom
         opened.close();
         throw error;
       }
-      // The bundle is the truth about itself: its `SourceMetadata` is what the card and the source row
-      // should say, and the index's entry only supplies the version the repository published.
+      // The bundle is the truth about itself: its own name and site are what the card and the source
+      // row should say, and the index's entry only supplies the version the repository published.
       const metadata = {
-        id: opened.runtime.id,
-        name: opened.runtime.name,
+        id: runtime.id,
+        name: runtime.name,
         version: input.metadata.version,
-        ...(opened.runtime.website === undefined ? {} : { website: opened.runtime.website }),
-        ...(opened.runtime.lang === undefined ? {} : { languages: [opened.runtime.lang] }),
-        ...(opened.runtime.nsfw === true ? { rating: 2 } : {}),
+        ...(runtime.website === undefined ? {} : { website: runtime.website }),
+        ...(runtime.lang === undefined ? {} : { languages: [runtime.lang] }),
+        ...(runtime.nsfw === true ? { rating: 2 } : {}),
       };
       const row: InstalledExtension = {
-        extensionId: `suwatte:${input.packageId}`,
+        extensionId: `${format}:${input.packageId}`,
         packageId: input.packageId,
         name: input.name ?? metadata.name,
         sources: sources.map((source) => {
@@ -502,7 +515,7 @@ export async function openLibraryProfile(options: OpenProfileOptions = {}): Prom
         }),
         enabled: true,
         versionName: input.versionName ?? String(input.metadata.version),
-        runner: { source: input.source, metadata },
+        runner: { format, source: input.source, metadata },
       };
       if (typeof input.versionCode === "number") row.versionCode = input.versionCode;
       if (input.iconUrl !== undefined) row.iconUrl = input.iconUrl;
@@ -572,8 +585,10 @@ export async function openLibraryProfile(options: OpenProfileOptions = {}): Prom
           return;
         }
         if (live !== undefined) return;
-        const opened = await openRunnerWorker({ packageId: runnerRow.packageId, source: runnerRow.runner.source });
-        const provider = createSuwatteProvider({ kind: "suwatte", packageId: runnerRow.packageId, runtime: opened.runtime });
+        const format = runnerRow.runner.format ?? "suwatte";
+        const opened = await openRunnerWorker({ packageId: runnerRow.packageId, source: runnerRow.runner.source, format });
+        const runtime = runtimeWithLang(opened.runtime, runnerRow.runner.metadata.languages?.[0]);
+        const provider = createRunnerProvider(format, runnerRow.packageId, runtime);
         providers.push(provider);
         registry.portable.set(runnerRow.packageId, { provider, runtime: runnerRuntime(opened) });
         return;

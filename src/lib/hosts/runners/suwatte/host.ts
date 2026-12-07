@@ -29,18 +29,10 @@
  * its host.
  */
 import { importModule } from "../../../extensions/worker/module-loader";
-import type { RunnerFetch, RunnerResponse } from "../types";
+import type { RunnerFetch, RunnerMetadata, RunnerResponse } from "../types";
 
 /** What a Suwatte bundle declares about itself, from `SourcePackage.SourceMetadata`. */
-export interface RunnerMetadata {
-  id: string;
-  name: string;
-  version: number | string;
-  website?: string;
-  languages?: string[];
-  rating?: number;
-  thumbnail?: string;
-}
+export type { RunnerMetadata };
 
 /** The methods the measured bundles expose. Anything else a runner adds is reachable on the object. */
 export interface SuwatteSource {
