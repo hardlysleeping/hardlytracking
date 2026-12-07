@@ -188,6 +188,16 @@ export function createSuwatteProvider(options: SuwatteProviderOptions): SourcePr
       if (manga === undefined || chapter === undefined || manga === "" || chapter === "") {
         throw new Error(`${chapterId} does not name a manga and a chapter`);
       }
+      // A novel runner carries chapter *text* where a comic carries pages (`en.ldez.lnori`: 13
+      // methods, `getChapterText` and no `getChapterPages`). Reading a novel is a shelf this app
+      // does not have yet, so name that instead of reporting a missing method, which reads like a
+      // broken runner.
+      if (!runtime.supports("getChapterPages")) {
+        if (runtime.supports("getChapterText")) {
+          throw new Error(`${packageId} is a novel source — its chapters are text, and this app does not read novels yet`);
+        }
+        throw new Error(`${packageId} cannot list chapter pages`);
+      }
       const raw = await runtime.call<RunnerPage[]>("getChapterPages", [manga, chapter]);
       if (!Array.isArray(raw)) throw new Error(`${packageId} answered a page list that is not an array`);
       return raw.map((page, index) => pageOf(packageId, page, index));

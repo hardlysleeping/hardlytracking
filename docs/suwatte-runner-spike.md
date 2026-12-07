@@ -141,6 +141,23 @@ Browse and stays off across a reload, and Uninstall leaves no row behind — bef
 and Browse stops listing it. The two `404`s on a repository add are the URL candidate order
 (`index.json`, `index.min.json`, then `sources.json`), not a fault.
 
+## A novel runner is not a broken runner (2026-12-06)
+
+Opening a chapter of LNORI in the reader first said `en.ldez.lnori has no getChapterPages()`, which
+reads like a broken bundle. The bundle is fine — it is a **novel** source. Loaded through
+`loadRunner`, `en.ldez.lnori` (265 361 B, an emscripten build, `capabilities: ["novels"]` on the
+repository) exposes 13 methods:
+
+`getConfiguration`, `getHomePage`, `getItemList`, `getSortOptions`, `getSearchFilters`,
+`getSearchResults`, `getContent`, `getChapters`, `getChapterText`, `getSettingsPage`,
+`onFormSubmitted`, `getLibrary`, `fetchHtml` — **`getChapterText`, no `getChapterPages`.**
+
+So `pages()` now answers by naming that: *"en.ldez.lnori is a novel source — its chapters are text,
+and this app does not read novels yet"*, measured in the reader at 440×956 after a rebuild. Novels are
+their own shelf (a chapter content kind, per the multi-ecosystem plan); until that exists, the
+sentence is the honest answer, and `suwatte-runner-registry.test.mjs` pins it with a novel bundle.
+
 Not landed: the same install host for PaperBack (its bundle needs `Buffer`, `atob`, `Application` and
-`Cheerio` first), and the pages/reader step for a `suwatte:*` chapter — chapters list, but no page has
-been opened through the reader yet.
+`Cheerio` first); the novel reader itself; and a **comic** runner's page rendered in the reader — the
+lone non-NSFW runner in that repository is LNORI, so proving it needs an adult-level source, which
+this build does not fetch.

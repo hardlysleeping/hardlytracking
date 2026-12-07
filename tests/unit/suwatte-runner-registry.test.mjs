@@ -55,6 +55,28 @@ var SourcePackage = (function () {
 })();
 `;
 
+/** A novel runner: `getChapterText` instead of pages, as `en.ldez.lnori` really is. */
+const NOVEL_BUNDLE = `
+var SourcePackage = (function () {
+  class NovelSource {
+    static info = { id: "en.novel", name: "Novel Runner", version: 1, website: "https://novel.example", languages: ["en"] };
+    async getHomePage() {
+      return { feeds: [{ id: "popular", title: "Popular" }] };
+    }
+    async getContent(id) {
+      return { title: "A Novel", status: 1 };
+    }
+    async getChapters(id) {
+      return [{ id: "v1", number: 1, title: "Volume 1" }];
+    }
+    async getChapterText(manga, chapter) {
+      return "<p>Once upon a time.</p>";
+    }
+  }
+  return { SourceMetadata: NovelSource.info, SourceConfiguration: null, bootstrap: function () { return new NovelSource(); } };
+})();
+`;
+
 function runnerRow(overrides = {}) {
   return {
     extensionId: "suwatte:en.test",
@@ -104,6 +126,30 @@ test("a runner saved on a row is a live provider on the next boot", async () => 
   const pages = await provider.pages("suwatte:rSmmf::c1");
   assert.equal(pages[0].url, "https://cdn.test/rSmmf/c1/0.webp");
 
+  assert.deepEqual(set.warnings, []);
+});
+
+test("a novel runner lists chapters and refuses pages by naming what it is", async () => {
+  const set = await boot([
+    runnerRow({
+      extensionId: "suwatte:en.novel",
+      packageId: "en.novel",
+      name: "Novel Runner",
+      sources: [{ id: "en.novel", name: "Novel Runner", lang: "en" }],
+      runner: { source: NOVEL_BUNDLE, metadata: { id: "en.novel", name: "Novel Runner", version: 1 } },
+    }),
+  ]);
+  const provider = providerFor(set.providers, "suwatte:en.novel");
+  assert.equal(provider?.kind, "suwatte");
+
+  const chapters = await provider.chapters("suwatte:r1");
+  assert.deepEqual(chapters.map((chapter) => chapter.id), ["suwatte:r1::v1"]);
+
+  // Not "has no getChapterPages()", which reads like a broken runner: the source is a novel.
+  await assert.rejects(
+    () => provider.pages("suwatte:r1::v1"),
+    /is a novel source — its chapters are text, and this app does not read novels yet/,
+  );
   assert.deepEqual(set.warnings, []);
 });
 
