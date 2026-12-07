@@ -25,7 +25,9 @@ import {
   MIN_READER_WIDTH,
   MIN_SHELF_WIDTH,
   MIN_SIDEBAR_WIDTH,
+  deviceClass,
   libraryLayout,
+  railWidth,
 } from "../../src/lib/layout-modes.ts";
 
 const view = readFileSync(new URL("../../src/views/Library.svelte", import.meta.url), "utf8");
@@ -36,7 +38,7 @@ const WIDTHS = [1000, 1280, 1440, 1600, 1920, 2560];
 
 /** The room the layout divides, given the same chrome the view has. */
 function usable(width) {
-  return width - 76 - 32;
+  return width - railWidth(deviceClass(width, 900)) - 32;
 }
 
 test("every named width keeps both panes and fills the room exactly", () => {

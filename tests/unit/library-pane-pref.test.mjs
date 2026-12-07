@@ -4,6 +4,7 @@ import { readFileSync } from "node:fs";
 import { libraryLayout } from "../../src/lib/layout-modes.ts";
 
 const librarySource = readFileSync(new URL("../../src/views/Library.svelte", import.meta.url), "utf8");
+const shellSource = readFileSync(new URL("../../src/components/AppShell.svelte", import.meta.url), "utf8");
 
 test("Library passes its saved pane preference to the layout resolver", () => {
   assert.match(librarySource, /pane:\s*settings\.libraryPane/);
@@ -25,6 +26,14 @@ test("split collapses only while narrow, then returns without changing the prefe
 });
 
 test("only explicit pane-choice controls write the saved pane preference", () => {
-  const writes = [...librarySource.matchAll(/settings\.set\(\s*[\"']libraryPane[\"']/g)];
-  assert.equal(writes.length, 3);
+  const writes = [...shellSource.matchAll(/settings\.set\(\s*["']libraryPane["']/g)];
+  assert.equal(writes.length, 3, "the shell owns the three pane choices");
+  assert.equal(
+    [...librarySource.matchAll(/settings\.set\(\s*["']libraryPane["']/g)].length,
+    0,
+    "the library draws no pane control of its own",
+  );
+  // And the control exists only while the library is the page: it is the shelf's shape, not a
+  // standing app setting.
+  assert.match(shellSource, /const paneSwap = \$derived\(active === "library"\)/);
 });
