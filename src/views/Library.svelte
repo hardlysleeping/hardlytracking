@@ -1039,31 +1039,6 @@
           </button>
         {/each}
         <button class="crow more" onclick={() => (categoriesOpen = true)}>Categories…</button>
-        <!-- One and two panes, stacked at the foot of the rail: the swap is a shape, and two buttons
-             that sit on top of each other read as one choice rather than two settings. -->
-        <div class="panemenu" role="group" aria-label="Library panes">
-          <button
-            class="pane"
-            class:on={settings.libraryPane === "single"}
-            aria-pressed={settings.libraryPane === "single"}
-            title="One pane"
-            onclick={() => settings.set("libraryPane", "single")}
-          >1</button>
-          <button
-            class="pane"
-            class:on={settings.libraryPane === "split"}
-            aria-pressed={settings.libraryPane === "split"}
-            title="Two panes"
-            onclick={() => settings.set("libraryPane", "split")}
-          >2</button>
-          <button
-            class="pane"
-            class:on={settings.libraryPane === "three"}
-            aria-pressed={settings.libraryPane === "three"}
-            title="Three panes"
-            onclick={() => settings.set("libraryPane", "three")}
-          >3</button>
-        </div>
       </aside>
     {/if}
 
@@ -1579,34 +1554,6 @@
   .collections::-webkit-scrollbar {
     display: none;
   }
-
-  /* One control, not three buttons: a single frame with the answers stacked inside it, the
-     chosen one filled. The rows share a border, so it reads as a vertical menu. */
-  .panemenu {
-    display: grid;
-    gap: 0;
-    margin-top: var(--s3);
-    padding: 0;
-    border: 1px solid var(--line);
-    border-radius: var(--r2);
-    overflow: hidden;
-    background: var(--surface);
-  }
-  .panemenu .pane {
-    all: unset;
-    cursor: pointer;
-    display: grid;
-    place-items: center;
-    min-height: 28px;
-    border-radius: 0;
-    font-size: var(--t-sm);
-    font-variant-numeric: tabular-nums;
-    color: var(--text-3);
-  }
-  .panemenu .pane + .pane { border-top: 1px solid var(--line); }
-  .panemenu .pane:hover { color: var(--text-1); background: var(--surface-2); }
-  .panemenu .pane.on { color: var(--accent); background: var(--surface-2); }
-  .panemenu .pane:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 
   .crow {
     all: unset;

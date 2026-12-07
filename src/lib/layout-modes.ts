@@ -101,12 +101,23 @@ export function deviceClass(width: number, height: number = width): DeviceClass 
 /**
  * Navigation chrome outside the library column.
  *
- * One width for every screen that has a nav column. A 1280 breakpoint used to trade 148 px of
- * shelf for labels beside the icons, so dragging a window wider suddenly shrank the library —
- * a panel of chrome should not get bigger because there is more room.
+ * A phone has none. A tablet gets the 76 px icon rail, which is a rail because that is all the room
+ * it has. A desktop gets a 188 px sidebar with the labels written out, because at that width an
+ * icon strip asks the reader to learn five pictures for no gain — the shell's own comment has
+ * promised a labelled sidebar since it was written, and this is the number that makes it true.
+ *
+ * It is still one fixed width per presentation, not a share of the window: chrome does not get
+ * bigger because the window did. The desktop width only changed once, when the sidebar started
+ * existing; the layout is told the same number the shell draws, so a grid cannot be computed
+ * against a rail that is not there.
  */
+export const RAIL_WIDTH = 76;
+/** The desktop sidebar: the same nav, with the names written beside the icons. */
+export const NAV_SIDEBAR_WIDTH = 188;
+
 export function railWidth(device: DeviceClass): number {
-  return device === "phone" ? 0 : 76;
+  if (device === "phone") return 0;
+  return device === "desktop" ? NAV_SIDEBAR_WIDTH : RAIL_WIDTH;
 }
 
 export const PAGE_PADDING = 32;
