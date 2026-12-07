@@ -127,8 +127,24 @@ Read state: a PaperBack source has no read-state call at all, so `ownsProgress` 
 - `tests/unit/paperback-runner.test.mjs` — 5 tests over a stub bundle written to the measured shapes
   (no third-party code checked in).
 
+## A PaperBack page in the reader
+
+Walked through the UI on a fresh browser profile at `:8460`, not through a script: add
+`https://nicartjay.github.io/PaperbackExt/0.9/stable/` (356 packages, 164 offered, 120 shown, 192
+adult-hidden), install `Assorted Scans` 1.4.18.3, open it from Browse, **Popular** returns 25 tiles,
+search `moon` returns one, and the series page shows `Nishina Shotarou` / `COMPLETED` /
+`SOURCE: PAPERBACK` with its one chapter. **Start reading** lands on
+`#read/paperback%3Aon-the-other-side-of-the-moon/paperback%3Aon-the-other-side-of-the-moon%3A%3A681`,
+the header reads `1 / 8`, and the first pages decode at 1450×2048 from
+`https://i3.wp.com/assortedscans.com/media/series/on-the-other-side-of-the-moon/0`. So the whole
+chain — repository index, bundle download, worker boot, source row, listing, details, chapters,
+page URLs, reader — is the real one, with no fixture anywhere in it.
+
+Only two things were worth knowing on the way: the repository panel's buttons carry no accessibility
+refs, so the click has to be dispatched on the real node, and a source's **Popular** is a tab that
+must be pressed before any request goes out (the page then fetches
+`/api/v2/series?page=1&sort=-views` itself).
+
 ## Not landed
 
-- **A comic's page rendered in the reader.** The library path installs a source and returns rows; the
-  reader pass on a real PaperBack page has not been walked through the UI.
 - Aidoku's WASM host (row 34), the novel shelf, and a read-state story for runners that have none.
