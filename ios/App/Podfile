@@ -22,6 +22,18 @@ target 'App' do
   # line makes `pod install` fail on a duplicate, and a hand-written path drifts from the package.
 end
 
+# The app's own deployment target is 15.0 in every build configuration of the Xcode project; the
+# pods are the ones that lag. `assertDeploymentTarget` only enforces the floor its own version of
+# Capacitor knows about, and Capacitor 7.6 still leaves Capacitor, CapacitorCordova,
+# CapacitorFilesystem, CapacitorApp and IONFilesystemLib at 14.0 - which Xcode 27.2 refuses outright
+# ("the range of supported deployment target versions is 15.0 to 27.2.x"), failing the archive after
+# a green pod install. Pin every pod target to the platform this Podfile already declares, so a
+# toolchain the CI image bumps cannot fail a release again.
 post_install do |installer|
   assertDeploymentTarget(installer)
+  installer.pods_project.targets.each do |target|
+    target.build_configurations.each do |config|
+      config.build_settings['IPHONEOS_DEPLOYMENT_TARGET'] = '15.0'
+    end
+  end
 end
