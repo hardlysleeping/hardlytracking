@@ -44,7 +44,7 @@ test("device classes: phone, tablet, desktop at the plan's boundaries", () => {
 test("chrome: a tablet keeps a rail, a desktop a sidebar, a phone neither", () => {
   assert.equal(railWidth("phone"), 0);
   assert.equal(railWidth("tablet"), 76);
-  assert.equal(railWidth("desktop"), 76, "the nav column does not widen with the window");
+  assert.equal(railWidth("desktop"), 188, "a desktop sidebar holds labels, so it is wider than the rail");
 });
 
 test("a phone is one pane, large covers, resume in the menu", () => {
@@ -98,7 +98,7 @@ test("a desktop gets a split, a remembered ratio and hover affordances", () => {
 test("a dragged ratio is clamped so neither pane becomes unusable", () => {
   const narrowest = libraryLayout(1440, 900, { splitRatio: 0.1 });
   assert.ok(narrowest.gridWidth <= 420, "the shelf may be dragged down to its own floor");
-  assert.equal(narrowest.detailWidth, 1440 - 76 - 32 - narrowest.gridWidth - (narrowest.sidebarWidth ?? 0));
+  assert.equal(narrowest.detailWidth, 1440 - railWidth("desktop") - 32 - narrowest.gridWidth - (narrowest.sidebarWidth ?? 0));
   const widest = libraryLayout(1440, 900, { splitRatio: 0.95 });
   assert.ok(widest.detailWidth >= 340, "the detail keeps its floor");
 });

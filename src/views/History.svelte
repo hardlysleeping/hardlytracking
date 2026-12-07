@@ -153,6 +153,7 @@
       htserver: "HardlyTracking Server",
       dalvik: "an extension you no longer have",
       suwatte: "a Suwatte runner you no longer have",
+      paperback: "a PaperBack source you no longer have",
     };
     return names[provider];
   }

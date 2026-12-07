@@ -9,7 +9,7 @@
   import type { Snippet } from "svelte";
   import { DESTINATIONS, type Destination } from "../lib/destinations";
   import { viewport } from "../lib/layout.svelte";
-  import { deviceClass } from "../lib/layout-modes";
+  import { deviceClass, railWidth } from "../lib/layout-modes";
   import { go } from "../lib/nav";
   import { navHistory } from "../lib/nav-history.svelte";
   import { rememberScroll, scrollFor } from "../lib/scroll-memory";
@@ -178,17 +178,36 @@
    *
    * The library's collections column only exists when collections are laid out as a column, so
    * putting the swap there meant most readers never saw it. It belongs to the shell's navigation
-   * column instead: the shape of the shelf is a standing choice, like where you are.
+   * column instead, where it is drawn on every route that is the library and nowhere else.
    */
-  const paneSwap = active === "library";
+  const paneSwap = $derived(active === "library");
+
+  /**
+   * The nav column's width, from the same module the library's layout comes from.
+   *
+   * A desktop sidebar holds labels and is wider than the tablet rail; the library subtracts this
+   * number before it divides the room, so the two cannot disagree about how much chrome there is.
+   */
+  const navWidth = $derived(railWidth(device));
 </script>
 
-<div class="app" class:compact={device === "phone"} class:medium={device !== "phone"}>
+<div
+  class="app"
+  class:compact={device === "phone"}
+  class:medium={device !== "phone"}
+  class:side={device === "desktop"}
+  style:--rail-w={`${navWidth}px`}
+>
   <!-- First stop in the tab order: the nav repeats on every screen, and a
        keyboard reader should be able to jump past it. -->
   <a class="skip-link" href="#content">Skip to content</a>
   {#if device !== "phone"}
-    <nav class="rail" aria-label="Main">
+    <!--
+      One nav, two shapes: a rail of icons on a tablet (all the room it has) and a sidebar with the
+      names beside them on a desktop (all the room it needs). Same list, same order, same active
+      page — only the amount of chrome changes.
+    -->
+    <nav class="rail" class:side={device === "desktop"} aria-label="Main">
       {#each bar as destination (destination.id)}
         <button
           class="item"
@@ -199,14 +218,17 @@
           title={destination.label}
         >
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d={destination.icon} /></svg>
+          <span class="name" aria-hidden="true">{destination.label}</span>
         </button>
       {/each}
       {#if paneSwap}
         <div class="panemenu" role="group" aria-label="Library panes">
+          <span class="plabel" aria-hidden="true">Panes</span>
           <button
             class="pane"
             class:on={settings.libraryPane === "single"}
             aria-pressed={settings.libraryPane === "single"}
+            aria-label="One pane"
             title="One pane"
             onclick={() => settings.set("libraryPane", "single")}
           >1</button>
@@ -214,6 +236,7 @@
             class="pane"
             class:on={settings.libraryPane === "split"}
             aria-pressed={settings.libraryPane === "split"}
+            aria-label="Two panes"
             title="Two panes"
             onclick={() => settings.set("libraryPane", "split")}
           >2</button>
@@ -221,6 +244,7 @@
             class="pane"
             class:on={settings.libraryPane === "three"}
             aria-pressed={settings.libraryPane === "three"}
+            aria-label="Three panes"
             title="Three panes"
             onclick={() => settings.set("libraryPane", "three")}
           >3</button>
@@ -468,6 +492,81 @@
 
   .rail .item.on {
     background: var(--surface-2);
+  }
+
+  /* The label is drawn only where there is room for it: the tablet rail keeps its tooltip. */
+  .rail .name {
+    display: none;
+  }
+
+  /* ---- sidebar (desktop) ----
+     The same nav with its names spelled out. Items start at the top instead of centring in the
+     column, because a labelled list is read top-down and a centred one leaves a hole above it. */
+  .rail.side {
+    padding: calc(var(--s5) + var(--safe-t)) var(--s3) var(--s4) calc(var(--s3) + var(--safe-l));
+    justify-content: flex-start;
+    gap: 2px;
+  }
+
+  .rail.side .item {
+    justify-content: flex-start;
+    gap: var(--s3);
+    padding: var(--s2) var(--s3);
+    font-size: var(--t-sm);
+    font-weight: 550;
+    letter-spacing: 0.01em;
+  }
+
+  .rail.side .name {
+    display: block;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .rail.side .item.on {
+    color: var(--text-1);
+    background: var(--surface-2);
+  }
+
+  .rail.side .item.on svg {
+    stroke-width: 1.9;
+  }
+
+  /* Three shapes, side by side, with the sentence that says what they are. Stacked 1/2/3 in a
+     labelled sidebar reads as a list of three pages; a row of three reads as one control. */
+  .rail.side .panemenu {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    grid-template-areas: "label label label" "a b c";
+    margin-top: auto;
+    padding: var(--s1) var(--s1) var(--s1);
+  }
+
+  .rail.side .panemenu .pane {
+    min-height: 32px;
+  }
+
+  .rail.side .panemenu .pane + .pane {
+    border-top: 0;
+    border-left: 1px solid var(--line);
+  }
+
+  .rail.side .plabel {
+    grid-area: label;
+    display: block;
+  }
+
+  /* The plain rail has no room for the word, and three numbers alone there are cryptic already. */
+  .rail .plabel {
+    display: none;
+  }
+
+  .plabel {
+    padding: var(--s1) var(--s2) 0;
+    font-size: var(--t-xs);
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: var(--text-3);
   }
 
 

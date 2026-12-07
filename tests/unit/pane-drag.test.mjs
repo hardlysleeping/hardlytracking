@@ -17,7 +17,9 @@ import {
   DEFAULT_SPLIT_RATIO,
   MIN_DETAIL_WIDTH,
   MIN_SHELF_WIDTH,
+  deviceClass,
   libraryLayout,
+  railWidth,
 } from "../../src/lib/layout-modes.ts";
 
 const BOX = { left: 100, width: 1000 };
@@ -106,7 +108,7 @@ test("a dragged ratio always lands on a layout that keeps every floor", () => {
       assert.ok(layout.gridWidth >= MIN_SHELF_WIDTH, `${width}@${ratio}: shelf ${layout.gridWidth}`);
       assert.ok(layout.detailWidth >= MIN_DETAIL_WIDTH, `${width}@${ratio}: detail ${layout.detailWidth}`);
       const space = layout.gridWidth + layout.detailWidth + layout.thirdWidth;
-      const usable = width - 76 - 32;
+      const usable = width - railWidth(deviceClass(width, 900)) - 32;
       assert.equal(space, usable - layout.sidebarWidth, `${width}@${ratio}: the columns do not fill the room`);
     }
   }
