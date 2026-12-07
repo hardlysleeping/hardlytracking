@@ -123,7 +123,11 @@ async function main() {
   }
 
   const asset = ASSETS[key];
-  const url = `https://github.com/kodjodevf/M-Extension-Server/releases/download/${VERSION}/${asset}`;
+  // Hosted on our own snapshot of the project: upstream `kodjodevf/M-Extension-Server` was deleted
+  // from GitHub on 2026-12-06 and every asset of its v1.1.1 release went with it, which failed four
+  // platform builds with a 404 before anything was compiled. The bundles are unchanged - same jar,
+  // checked by the hash above - so a moved home does not change what runs.
+  const url = `https://github.com/hardlysleeping/M-Extension-Server/releases/download/${VERSION}/${asset}`;
   // The version is part of the cache name. Keyed by asset name alone, a pin bump reused the old
   // archive and failed with "no MExtensionServer-<new>-r1.jar in <asset>" — the hash check could not
   // see it, because the wrong bundle was never unpacked.
