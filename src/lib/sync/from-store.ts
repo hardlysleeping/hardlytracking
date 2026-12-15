@@ -44,6 +44,7 @@ export function travelsInBackup(store: string): boolean {
 }
 
 function isLocalOnlyKey(key: string): boolean {
+  if (key.startsWith("mihonDownload:")) return true;
   return LOCAL_ONLY_PREFIXES.some((prefix) => key === prefix || key.startsWith(`${prefix}.`));
 }
 

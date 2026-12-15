@@ -219,7 +219,9 @@ test("a backup becomes the app's own document", async () => {
   assert.equal(doc.repos[0].url, "https://raw.githubusercontent.com/keiyoushi/extensions/repo/index.json");
 
   // Nothing from another app's settings, and no APK, ever.
-  assert.equal(doc.preferences.length, 0);
+  assert.deepEqual(doc.preferences.map(({ key, value }) => ({ key, value })), [
+    { key: `mihonSource:${BIG_SOURCE}`, value: "MangaDex" },
+  ]);
   assert.equal(doc.extensions.length, 0);
 });
 
@@ -227,4 +229,29 @@ test("tracker ids without a name become an honest label", () => {
   assert.equal(trackerName(2), "anilist");
   assert.equal(trackerName(1), "myanimelist");
   assert.equal(trackerName(99), "tracker:99");
+});
+
+test("older iPhone WebViews can read and write gzipped Mihon backups", async () => {
+  const nativeWrite = globalThis.CompressionStream;
+  const nativeRead = globalThis.DecompressionStream;
+  try {
+    globalThis.CompressionStream = undefined;
+    globalThis.DecompressionStream = undefined;
+    const bytes = await writeTachibk(sample());
+    assert.ok(isGzipped(bytes));
+    assert.equal((await readTachibk(bytes)).mangas[0].source, BIG_SOURCE);
+  } finally {
+    globalThis.CompressionStream = nativeWrite;
+    globalThis.DecompressionStream = nativeRead;
+  }
+});
+
+test("resume follows reading history when chapter fetch order disagrees", () => {
+  const backup = sample();
+  const manga = backup.mangas[0];
+  manga.chapters[1].lastPageRead = 3;
+  manga.history[0].lastRead = manga.history[1].lastRead + 1;
+  const doc = toDocument(backup, { device: "test" });
+  assert.equal(doc.positions[0].chapterId, chapterIdOf(manga, manga.chapters[0].url));
+  assert.equal(doc.positions[0].page, 12);
 });

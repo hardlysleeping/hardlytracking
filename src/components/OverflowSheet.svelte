@@ -31,12 +31,13 @@
     onaddfolder: () => void;
     /** Index another app's download folder in place — hidden on a build that cannot read one. */
     onimportdownloads?: (() => void) | null;
+    onchoosedownloads?: (() => void) | null;
     /** Write our downloaded chapters back into that same folder. */
     onexporttomihon?: (() => void) | null;
     ondrive: () => void;
     stats: LibraryStats;
   }
-  let { open, onclose, onrefresh, onselect, oncategories, onsettings, onaddfiles, onaddfolder, onimportdownloads = null, onexporttomihon = null, ondrive, stats }: Props = $props();
+  let { open, onclose, onrefresh, onselect, oncategories, onsettings, onaddfiles, onaddfolder, onimportdownloads = null, onchoosedownloads = null, onexporttomihon = null, ondrive, stats }: Props = $props();
 
   let page = $state<"menu" | "stats">("menu");
 
@@ -62,7 +63,10 @@
         <button class="menu-item" onclick={() => run(onaddfiles)}><span>Add files…</span></button>
         <button class="menu-item" onclick={() => run(onaddfolder)}><span>Add folder…</span></button>
         {#if onimportdownloads !== null}
-          <button class="menu-item" onclick={() => run(() => onimportdownloads?.())}><span>Import Mihon downloads…</span></button>
+          <button class="menu-item" onclick={() => run(() => onimportdownloads?.())}><span>Scan Mihon downloads</span></button>
+        {/if}
+        {#if onchoosedownloads !== null}
+          <button class="menu-item" onclick={() => run(() => onchoosedownloads?.())}><span>Choose Mihon folder…</span></button>
         {/if}
         {#if onexporttomihon !== null}
           <button class="menu-item" onclick={() => run(() => onexporttomihon?.())}><span>Send downloads to Mihon…</span></button>

@@ -5,6 +5,7 @@
 #   ./scripts/ipa.sh                 # build the current commit, verify, leave the file in /tmp
 #   ./scripts/ipa.sh --release       # ...and copy to ~/IPA + upload both release slots
 #   ./scripts/ipa.sh --build <id>    # reuse a Codemagic build instead of dispatching one
+#   ./scripts/ipa.sh --branch <ref>  # build a pushed branch at the current commit
 #
 # Codemagic is the primary iOS build service; `.github/workflows/ios-ipa.yml` is the fallback and
 # uploads the same two slots itself. GitHub's macOS arm64 pool refused to allocate a runner four
@@ -15,6 +16,7 @@ APP_ID=6aefa30ff9882de26d15662e   # Codemagic "hardlytracking" (the second regis
 WORKFLOW=ios-unsigned
 REPO=hardlysleeping/hardlytracking
 DEST="$HOME/IPA/HardlyTracking-unsigned.ipa"
+BRANCH=master
 TOKEN_FILE="$HOME/.config/codemagic/token"
 COOKIES=$(mktemp -t cmjar.XXXXXX)
 WORK=$(mktemp -d)
@@ -26,6 +28,7 @@ while [ $# -gt 0 ]; do
   case "$1" in
     --release) RELEASE=1 ;;
     --build) BUILD_ID=${2:?--build needs an id}; shift ;;
+    --branch) BRANCH=${2:?--branch needs a branch name}; shift ;;
     *) echo "unknown argument: $1" >&2; exit 2 ;;
   esac
   shift
@@ -43,9 +46,10 @@ api() { curl -fsS -H "X-Auth-Token: $TOKEN" "$@"; }
 # The dispatch names a workflow that must exist in codemagic.yaml on this commit, or the API answers
 # nothing useful and the build never starts.
 if [ -z "$BUILD_ID" ]; then
+  REQUEST=$(python3 -c 'import json,sys; print(json.dumps(dict(zip(("appId", "workflowId", "branch"), sys.argv[1:]))))' "$APP_ID" "$WORKFLOW" "$BRANCH")
   BUILD_ID=$(api -X POST https://api.codemagic.io/builds \
     -H 'Content-Type: application/json' \
-    --data "{\"appId\":\"$APP_ID\",\"workflowId\":\"$WORKFLOW\",\"branch\":\"master\"}" \
+    --data "$REQUEST" \
     | python3 -c 'import json,sys; print(json.load(sys.stdin).get("buildId",""))')
   [ -n "$BUILD_ID" ] || { echo "Codemagic accepted no build" >&2; exit 1; }
 fi
@@ -72,8 +76,9 @@ for a in (b.get("buildActions") or []):
 # The commit it reports is the annotated tag object when a tag was built, so compare the peeled
 # commit. A build of the wrong source is the failure that looks like success.
 GOT=$(printf '%s' "$STATE" | python3 -c 'import json,sys; print((json.load(sys.stdin)["build"].get("commit") or {}).get("hash",""))')
-if [ -n "$GOT" ] && [ "$(git rev-parse "$GOT^{commit}")" != "$SHA" ]; then
-  echo "note: this build is $(git rev-parse --short "$GOT^{commit}"), HEAD is $(git rev-parse --short HEAD)"
+if [ -z "$GOT" ] || [ "$(git rev-parse --verify "$GOT^{commit}")" != "$SHA" ]; then
+  echo "Codemagic built ${GOT:-an unknown commit}; expected $SHA" >&2
+  exit 1
 fi
 
 URL=$(printf '%s' "$STATE" | python3 -c '

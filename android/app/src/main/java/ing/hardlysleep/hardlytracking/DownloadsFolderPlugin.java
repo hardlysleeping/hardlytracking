@@ -4,6 +4,7 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.net.Uri;
+import android.provider.DocumentsContract;
 import android.util.Base64;
 
 import androidx.documentfile.provider.DocumentFile;
@@ -33,8 +34,8 @@ import java.util.Locale;
  * names; it lists what is there and leaves naming to `src/lib/files/mihon-downloads.ts`, where it can
  * be tested without a device.
  *
- * The picked tree is remembered with a persisted URI grant, so the choice survives a relaunch. Only
- * a read grant is taken, and nothing here ever writes or deletes: another app owns that tree.
+ * The picked tree is remembered with a persisted URI grant, so the choice survives a relaunch.
+ * The separate export action needs a write grant when the provider offers one.
  */
 @CapacitorPlugin(name = "DownloadsFolder")
 public class DownloadsFolderPlugin extends Plugin {
@@ -77,24 +78,26 @@ public class DownloadsFolderPlugin extends Plugin {
     private void picked(PluginCall call, androidx.activity.result.ActivityResult result) {
         if (call == null) return;
         if (result.getResultCode() != android.app.Activity.RESULT_OK || result.getData() == null || result.getData().getData() == null) {
-            call.reject("no folder was chosen");
+            JSObject answer = new JSObject();
+            answer.put("folder", org.json.JSONObject.NULL);
+            call.resolve(answer);
             return;
         }
         Uri uri = result.getData().getData();
-        try {
-            getContext().getContentResolver().takePersistableUriPermission(
-                uri,
-                Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION
-            );
-        } catch (SecurityException ignored) {
-            // Some providers hand back a grant that cannot be persisted; the tree still works now.
-        }
-        prefs().edit().putString(KEY_URI, uri.toString()).apply();
         DocumentFile root = DocumentFile.fromTreeUri(getContext(), uri);
-        if (root == null) {
+        if (root == null || !root.canRead()) {
             call.reject("that folder cannot be read");
             return;
         }
+        int flags = result.getData().getFlags() &
+            (Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
+        try {
+            getContext().getContentResolver().takePersistableUriPermission(uri, flags);
+        } catch (SecurityException error) {
+            call.reject("Android could not keep access to that folder. Choose a folder on device or SD card storage.");
+            return;
+        }
+        prefs().edit().putString(KEY_URI, uri.toString()).apply();
         JSObject answer = new JSObject();
         answer.put("folder", describe(root));
         call.resolve(answer);
@@ -120,7 +123,20 @@ public class DownloadsFolderPlugin extends Plugin {
             call.reject("no download folder has been chosen");
             return;
         }
+        root = downloadsRoot(root);
         JSArray series = new JSArray();
+        if (isMangaDir(root)) {
+            series.put(seriesRow(root, null));
+        } else {
+            scanSeries(root, series);
+        }
+        JSObject answer = new JSObject();
+        answer.put("folder", describe(root));
+        answer.put("series", series);
+        call.resolve(answer);
+    }
+
+    private void scanSeries(DocumentFile root, JSArray series) {
         for (DocumentFile entry : root.listFiles()) {
             if (!entry.isDirectory() || !entry.canRead()) continue;
             if (isIgnored(entry.getName())) continue;
@@ -128,7 +144,8 @@ public class DownloadsFolderPlugin extends Plugin {
             // tree is read by shape rather than by counting slashes, because the folder the user
             // picks may be the root, one source, or one manga — all three should work.
             if (isMangaDir(entry)) {
-                series.put(seriesRow(entry, null));
+                String name = root.getName();
+                series.put(seriesRow(entry, "downloads".equalsIgnoreCase(name) ? null : name));
                 continue;
             }
             for (DocumentFile manga : entry.listFiles()) {
@@ -137,10 +154,6 @@ public class DownloadsFolderPlugin extends Plugin {
                 series.put(seriesRow(manga, entry.getName()));
             }
         }
-        JSObject answer = new JSObject();
-        answer.put("folder", describe(root));
-        answer.put("series", series);
-        call.resolve(answer);
     }
 
     /** One manga folder: its title, the source folder it sits in, and its chapters. */
@@ -202,7 +215,10 @@ public class DownloadsFolderPlugin extends Plugin {
     /** One chapter folder's page documents, in name order — the folder's own listing, no copy. */
     @PluginMethod
     public void chapter(PluginCall call) {
-        DocumentFile folder = document(call);
+        String path = call.getString("path");
+        Uri uri = path == null || path.isEmpty() ? null : Uri.parse(path);
+        DocumentFile folder = uri != null && DocumentsContract.isTreeUri(uri)
+            ? DocumentFile.fromTreeUri(getContext(), uri) : null;
         if (folder == null) {
             call.reject("that chapter is not readable");
             return;
@@ -249,7 +265,7 @@ public class DownloadsFolderPlugin extends Plugin {
             return;
         }
         try {
-            DocumentFile folder = root;
+            DocumentFile folder = downloadsRoot(root);
             int last = segments.length() - 1;
             for (int index = 0; index < last; index += 1) {
                 String name = segments.getString(index);
@@ -335,6 +351,11 @@ public class DownloadsFolderPlugin extends Plugin {
         return root;
     }
 
+    private static DocumentFile downloadsRoot(DocumentFile root) {
+        DocumentFile downloads = root.findFile("downloads");
+        return downloads != null && downloads.isDirectory() ? downloads : root;
+    }
+
     private DocumentFile document(PluginCall call) {
         String path = call.getString("path");
         if (path == null || path.isEmpty()) return null;
@@ -350,8 +371,9 @@ public class DownloadsFolderPlugin extends Plugin {
 
     /** A folder Mihon leaves behind for its own bookkeeping: never a chapter. */
     private static boolean isIgnored(String name) {
+        if (name == null) return true;
         String lower = name.toLowerCase(Locale.US);
-        return name.startsWith(".") || lower.equals(".nomedia") || lower.equals("covers");
+        return name.startsWith(".") || lower.endsWith("_tmp") || lower.equals("covers");
     }
 
     /** A directory with no readable child is not a chapter — Mihon leaves empty ones behind. */
