@@ -14,6 +14,7 @@ import { mimeOf, naturalCompare, type ComicBook, type PageRequest } from "./comi
 import { keepCover } from "./cover";
 import { openComic } from "./index";
 import { mihonChapterDirName, mihonMangaDirName, mihonSourceDirName } from "./mihon-names";
+import { nativePlugin } from "../webview/native-bridge";
 import type { LibraryStore } from "../db/store";
 import type { Chapter, Page, Series } from "../../api/source";
 
@@ -214,10 +215,10 @@ const PLUGIN = "DownloadsFolder";
 
 async function loadBridge(): Promise<DownloadsFolderBridge | null> {
   try {
-    const { Capacitor, registerPlugin } = await import("@capacitor/core");
+    const { Capacitor } = await import("@capacitor/core");
     if (!Capacitor.isNativePlatform()) return null;
     if (String(Capacitor.getPlatform?.() ?? "") !== "android") return null;
-    return registerPlugin<DownloadsFolderBridge>(PLUGIN);
+    return nativePlugin<DownloadsFolderBridge>(PLUGIN);
   } catch {
     return null;
   }
