@@ -360,10 +360,14 @@ function folderNames(name: string, sanitize: (name: string, ascii: boolean) => s
   return [name, sanitize(name, false), sanitize(name, true)].map((value) => value.toLowerCase());
 }
 
-function sourceNames(name: string): string[] {
+function sourceNames(name: string) {
   // Older Mihon backups store Source.name, while the download tree can include the language.
   const bare = name.replace(/ \([a-z]{2,3}(?:[-_][a-z]{2,8})?\)$/i, "");
-  return [...folderNames(name, mihonSourceDirName), ...folderNames(bare, mihonSourceDirName)];
+  return {
+    full: folderNames(name, mihonSourceDirName),
+    bare: folderNames(bare, mihonSourceDirName),
+    qualified: bare !== name,
+  };
 }
 
 async function matchRestoredChapters(
@@ -408,15 +412,15 @@ export async function importDownloads(
   } = {},
 ): Promise<DownloadsImportResult> {
   const result: DownloadsImportResult = { series: 0, chapters: 0, skipped: [], errors: [] };
-  const restored = new Map<string, Array<{ series: Series; sources: string[] }>>();
+  const restored = new Map<string, Array<{ series: Series; source?: ReturnType<typeof sourceNames> }>>();
   for (const series of await store.listSeries()) {
     if (series.provider !== "dalvik") continue;
     const sourceId = series.id.split(":")[1];
     const name = await store.getPref<string>(`mihonSource:${sourceId}`);
-    const sources = name ? sourceNames(name) : [];
+    const source = name ? sourceNames(name) : undefined;
     for (const title of new Set(folderNames(series.title, mihonMangaDirName))) {
       const candidates = restored.get(title) ?? [];
-      candidates.push({ series, sources });
+      candidates.push({ series, source });
       restored.set(title, candidates);
     }
   }
@@ -425,10 +429,14 @@ export async function importDownloads(
     options.onProgress?.({ title: row.title, done, total: scan.series.length });
     try {
       const candidates = restored.get(row.title.toLowerCase()) ?? [];
-      const source = row.source ? sourceNames(row.source) : [];
-      const sourceMatches = candidates.filter((item) => item.sources.some((name) => source.includes(name)));
-      const match = sourceMatches.length === 1 ? sourceMatches[0] :
-        candidates.length === 1 && (source.length === 0 || candidates[0].sources.length === 0) ? candidates[0] : undefined;
+      const source = row.source ? sourceNames(row.source) : undefined;
+      const exact = source === undefined ? [] : candidates.filter((item) =>
+        item.source?.full.some((name) => source.full.includes(name)));
+      const compatible = source === undefined || exact.length > 0 ? exact : candidates.filter((item) =>
+        item.source !== undefined && (!item.source.qualified || !source.qualified) &&
+        item.source.bare.some((name) => source.bare.includes(name)));
+      const match = compatible.length === 1 ? compatible[0] :
+        candidates.length === 1 && (source === undefined || candidates[0].source === undefined) ? candidates[0] : undefined;
       const seriesId = downloadsSeriesId(row.path);
       const existing = await store.getSeries(seriesId);
       const oldChapters = existing === undefined ? [] : await store.listChapters(seriesId);
