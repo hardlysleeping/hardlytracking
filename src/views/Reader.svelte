@@ -846,6 +846,7 @@
   function measureCurrent(): void {
     const host = scroller;
     if (host === null || pages.length === 0) return;
+    if (!horizontal && host.scrollHeight <= host.clientHeight) return;
     const viewport = host.getBoundingClientRect();
     const position = host.scrollTop;
     const candidates: Array<{ index: number; distance: number }> = [];
@@ -859,7 +860,10 @@
         candidates.push({ index: pageIndex, distance: Math.abs(element.offsetTop - position) });
       }
     }
-    const best = currentPage(candidates, index);
+    // The last page can be shorter than the viewport. At the end its top cannot reach the
+    // reading edge, so choosing the nearest top can replace a restored last page with page one.
+    const atEnd = !horizontal && position > 0 && position + host.clientHeight >= host.scrollHeight - 1;
+    const best = currentPage(candidates, index, atEnd);
     if (best !== index) {
       index = best;
       void saveSoon();
