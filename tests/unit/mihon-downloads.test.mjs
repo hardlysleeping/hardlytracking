@@ -5,10 +5,18 @@ import {
   countDownloadsPages,
   folderBook,
   importDownloads,
+  linkedMihonPages,
+  MIHON_DOWNLOAD_KEY,
   isPageName,
   orderChapters,
   parseScan,
 } from '../../src/lib/files/mihon-downloads.ts';
+
+import { LibraryStore } from '../../src/lib/db/store.ts';
+import { memoryDatabase } from '../../src/lib/db/open.ts';
+import { applyDocument } from '../../src/lib/sync/apply.ts';
+import { toDocument } from '../../src/lib/backup/mihon.ts';
+import { writeZip } from '../../src/lib/files/zip-write.ts';
 
 const at = (name, path = `content://tree/chapter/${name}`, kind = 'folder', ext = '', bytes = 0) => ({ name, path, kind, ext, bytes });
 
@@ -90,21 +98,7 @@ test('an empty read is an error naming the page, not a blank page', async () => 
   await assert.rejects(() => book.open(0), /1\.jpg is empty/);
 });
 
-/** The smallest store the importer touches, so its rows can be inspected. */
-function fakeStore() {
-  const series = new Map();
-  const chapters = new Map();
-  const books = new Map();
-  return {
-    getSeries: async (id) => series.get(id),
-    addSeries: async (row) => void series.set(row.id, row),
-    putChapters: async (seriesId, rows) => void rows.forEach((row) => chapters.set(row.id, row)),
-    putBook: async (row) => void books.set(row.chapterId, row),
-    series,
-    chapters,
-    books,
-  };
-}
+const fakeStore = () => new LibraryStore(memoryDatabase());
 
 const fakeBridge = (pages = ['1.jpg', '2.jpg']) => ({
   pick: async () => ({ folder: { path: 'content://tree', name: 'downloads' } }),
@@ -136,25 +130,22 @@ test('an import indexes another app\'s chapters without copying a byte', async (
     { load: async () => fakeBridge() },
   );
   assert.deepEqual(result, { series: 1, chapters: 2, skipped: [], errors: [] });
-  const [series] = [...store.series.values()];
+  const [series] = await store.listSeries();
   assert.equal(series.provider, 'local');
   assert.equal(series.title, 'A Title');
   assert.match(series.id, /^local:mihondl:/);
 
-  const chapters = [...store.chapters.values()].sort((a, b) => a.number - b.number);
+  const chapters = (await store.listChapters(series.id)).sort((a, b) => a.number - b.number);
   assert.deepEqual(chapters.map((row) => row.name), ['Ch.1', 'Ch.2']);
   assert.deepEqual(chapters.map((row) => row.pageCount), [2, 2]);
 
-  const books = [...store.books.values()];
-  assert.equal(books.length, 2);
-  for (const book of books) {
-    assert.equal(book.blob, undefined, 'nothing is copied into the library');
-    assert.deepEqual(book.location, {
-      kind: 'mihondl',
-      path: book.chapterId.endsWith(':ch:1') ? 'content://tree/A/1' : 'content://tree/A/2',
-      format: 'folder',
-      ext: '',
-    });
+  assert.deepEqual(await store.listBooks(), [], 'nothing is copied into the library');
+  const load = async () => fakeBridge();
+  for (const [index, chapter] of chapters.entries()) {
+    const pages = await linkedMihonPages(store, chapter.id, load);
+    assert.equal(pages.length, 2);
+    assert.equal(pages[0].url, `mihondl:content://tree/A/${index + 1}#0`);
+    assert.equal((await pages[0].open()).type, 'image/jpeg');
   }
 });
 
@@ -165,8 +156,14 @@ test('a second run skips what is already here, and never duplicates a row', asyn
   assert.equal(first.series, 1);
   const again = await importDownloads(store, scan, { load: async () => fakeBridge() });
   assert.deepEqual(again, { series: 0, chapters: 0, skipped: ['A Title'], errors: [] });
-  assert.equal(store.series.size, 1);
-  assert.equal(store.books.size, 1);
+  const [title] = await store.listSeries();
+  const [firstChapter] = await store.listChapters(title.id);
+  await store.setProgress(firstChapter.id, 1, 2);
+  scan.series[0].chapters.unshift(at('Ch.0', 'content://tree/A/0'));
+  assert.equal((await importDownloads(store, scan, { load: async () => fakeBridge() })).chapters, 1);
+  assert.equal((await store.listSeries()).length, 1);
+  assert.equal((await store.listChapters(title.id)).length, 2);
+  assert.equal((await store.getProgress(firstChapter.id)).page, 1);
 });
 
 test('a title with no readable chapter is an error, and the next title still imports', async () => {
@@ -182,7 +179,7 @@ test('a title with no readable chapter is an error, and the next title still imp
   assert.equal(result.series, 1);
   assert.equal(result.errors.length, 1);
   assert.match(result.errors[0], /^Broken: no readable chapter/);
-  assert.deepEqual([...store.series.values()].map((row) => row.title), ['Fine']);
+  assert.deepEqual((await store.listSeries()).map((row) => row.title), ['Fine']);
 });
 
 test('counting a chapter\'s pages reads names, not pixels', async () => {
@@ -192,4 +189,43 @@ test('counting a chapter\'s pages reads names, not pixels', async () => {
   assert.equal(await countDownloadsPages(at('Ch.1', 'content://tree/broken/1'), async () => fakeBridge()), 0);
   // A file chapter has no page listing here: its count is the archive's business.
   assert.equal(await countDownloadsPages(at('Vol 1', 'content://tree/A/1.cbz', 'file', 'cbz'), async () => fakeBridge()), 0);
+});
+
+test('a restored chapter links to its CBZ with its category, read mark and resume page intact', async () => {
+  const store = fakeStore();
+  const source = '2499283573021220255';
+  const doc = toDocument({
+    categories: [{ id: '5', name: 'Reading', order: 0 }],
+    sources: [{ sourceId: source, name: 'Source' }],
+    stores: [],
+    mangas: [{
+      source, title: 'A Title', url: '/manga', categories: ['5'], dateAdded: 1,
+      chapters: [{ url: '/ch/1', name: 'Ch.1', scanlator: 'Group', chapterNumber: 1, read: true, lastPageRead: 1 }],
+      history: [{ url: '/ch/1', lastRead: 200 }], tracking: [],
+    }],
+  }, { device: 'test', at: 300 });
+  await applyDocument(store, doc);
+  const [series] = await store.listSeries();
+  const [chapter] = await store.listChapters(series.id);
+  const archive = at('Group_Ch.1', 'content://tree/A/1.cbz', 'file', 'cbz', 2048);
+  const load = async () => ({
+    ...fakeBridge(),
+    file: async () => ({
+      base64: Buffer.from(writeZip([
+        { name: '1.png', bytes: Uint8Array.of(1) },
+        { name: '2.png', bytes: Uint8Array.of(2) },
+      ])).toString('base64'),
+    }),
+  });
+  const result = await importDownloads(store, scanOf([
+    { title: 'A Title', source: 'Source (EN)', path: 'content://tree/A', chapters: [archive] },
+  ]), { load });
+  assert.deepEqual(result, { series: 0, chapters: 1, skipped: [], errors: [] });
+  assert.deepEqual((await store.listSeries()).map((row) => row.id), [series.id]);
+  assert.deepEqual(series.categoryIds, ['c:5']);
+  assert.equal(await store.isRead(chapter.id), true);
+  assert.equal((await store.getPosition(series.id)).page, 1);
+  assert.equal((await store.getPref(MIHON_DOWNLOAD_KEY + chapter.id)).path, archive.path);
+  const pages = await linkedMihonPages(store, chapter.id, load);
+  assert.deepEqual(new Uint8Array(await (await pages[1].open()).arrayBuffer()), Uint8Array.of(2));
 });

@@ -30,7 +30,7 @@ async function bookComic(book: BookRow) {
     return openDownloadsChapter({ name: book.name, path: location.path, kind: "folder", ext: "", bytes: 0 });
   }
   const blob = await readDownloadsFile({ name: book.name, path: location.path, kind: "file", ext: location.ext, bytes: 0 });
-  return openComic(blob, book.name);
+  return openComic(blob, `${book.name}.${location.ext}`);
 }
 
 export const LOCAL_SOURCE_ID = "local:src:library";
