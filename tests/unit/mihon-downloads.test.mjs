@@ -228,4 +228,13 @@ test('a restored chapter links to its CBZ with its category, read mark and resum
   assert.equal((await store.getPref(MIHON_DOWNLOAD_KEY + chapter.id)).path, archive.path);
   const pages = await linkedMihonPages(store, chapter.id, load);
   assert.deepEqual(new Uint8Array(await (await pages[1].open()).arrayBuffer()), Uint8Array.of(2));
+
+  await store.setPref(`mihonSource:${source}`, 'Source (EN)');
+  await importDownloads(store, scanOf([
+    { title: 'A Title', source: 'Source (ES)', path: 'content://tree/Spanish/A', chapters: [
+      { ...archive, path: 'content://tree/Spanish/A/1.cbz' },
+    ] },
+  ]), { load });
+  assert.equal((await store.getPref(MIHON_DOWNLOAD_KEY + chapter.id)).path, archive.path);
+  assert.equal((await store.listSeries()).length, 2, 'the Spanish comic remains separately readable');
 });
