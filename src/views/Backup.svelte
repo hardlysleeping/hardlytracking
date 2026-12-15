@@ -21,6 +21,7 @@
   import { applyDocument } from "../lib/sync/apply";
   import { outcomeSentence, plural, summarizeImport, type ImportSummary } from "../lib/backup/report";
   import { readBackupFile } from "../lib/backup/read";
+  import { canReadDownloadsFolder } from "../lib/files/mihon-downloads";
   import { EXPORT_FORMATS, exportDocument, type ExportKind } from "../lib/backup/export";
   import { RepositoryError } from "../lib/extensions/repository";
   import { go } from "../lib/nav";
@@ -28,6 +29,11 @@
   let busy = $state<string | null>(null);
   let error = $state<string | null>(null);
   let notice = $state<string | null>(null);
+  let filePicker: HTMLInputElement;
+  let canLinkMihon = $state(false);
+  $effect(() => {
+    void canReadDownloadsFolder().then((available) => { canLinkMihon = available; });
+  });
 
   /**
    * A file that has been read and not yet applied — the whole two-step confirm lives in this.
@@ -43,9 +49,10 @@
     name: string;
     label: string;
     warnings: string[];
+    mihon: boolean;
   } | null>(null);
   /** The report that stays on screen after an import, so a missing source is still visible. */
-  let applied = $state<{ doc: SyncDocument; summary: ImportSummary; message: string } | null>(null);
+  let applied = $state<{ doc: SyncDocument; summary: ImportSummary; message: string; mihon: boolean } | null>(null);
   let addingRepos = $state(false);
 
   /**
@@ -99,7 +106,7 @@
       const device = await deviceId(store);
       const read = await readBackupFile(new Uint8Array(await file.arrayBuffer()), { device });
       const summary = summarizeImport(read.doc, await store.listExtensions(), await store.listRepos());
-      pending = { doc: read.doc, summary, name: file.name, label: read.label, warnings: read.warnings };
+      pending = { doc: read.doc, summary, name: file.name, label: read.label, warnings: read.warnings, mihon: read.kind === "mihon" };
     } catch (e) {
       // A bad file is a plain sentence: which rule it broke, or which app made it.
       error = e instanceof Error ? e.message : String(e);
@@ -128,9 +135,27 @@
       await library.refreshLibrary();
       await library.reloadRepositories();
       await categories.load(store);
-      applied = { doc, summary, message: outcomeSentence(summary, result) };
+      applied = { doc, summary, message: outcomeSentence(summary, result), mihon: chosen.mihon };
       notice = `${chosen.name} — ${plural(result.series, "series", "series")}, ${plural(result.chapters, "chapter")}, ${plural(result.progress, "progress row")}, ${plural(result.positions, "resume position")}, ${plural(result.read, "read mark")}.`;
       pending = null;
+    } catch (e) {
+      error = e instanceof Error ? e.message : String(e);
+    } finally {
+      busy = null;
+    }
+  }
+
+  async function linkMihonFolder(): Promise<void> {
+    busy = "Reading Mihon downloads…";
+    error = null;
+    try {
+      const outcome = await library.importDownloadsFolder(true);
+      if (outcome === null) return;
+      const { result, folder } = outcome;
+      notice = result.chapters > 0
+        ? `${plural(result.chapters, "chapter")} linked from ${folder}.`
+        : `No new chapters to link in ${folder}.`;
+      if (result.errors.length > 0) error = result.errors.join(" · ");
     } catch (e) {
       error = e instanceof Error ? e.message : String(e);
     } finally {
@@ -214,10 +239,12 @@
       <h2>Import</h2>
       <p class="sub">Read a backup and see what it holds before anything is written. Existing rows are overwritten by the file; nothing is deleted. A Mihon/Tachiyomi/Komikku <span class="mono">.tachibk</span> works here too.</p>
       {#if pending === null}
-        <label class="btn" class:disabled={busy !== null}>
-          Choose a backup file
-          <input type="file" accept=".json,.tachibk,.bin,application/json,application/octet-stream" hidden disabled={busy !== null} onchange={(event) => void chooseFile(event)} />
-        </label>
+        <input type="file" hidden bind:this={filePicker} onchange={(event) => void chooseFile(event)} />
+        <button class="btn" disabled={busy !== null} onclick={() => filePicker.click()}>Choose a backup file</button>
+      {/if}
+      {#if canLinkMihon && applied?.mihon}
+        <p class="sub">Choose Mihon’s storage folder or its <span class="mono">downloads</span> folder to read downloaded chapters in this library.</p>
+        <button class="btn" disabled={busy !== null} onclick={() => void linkMihonFolder()}>Link Mihon downloads…</button>
       {/if}
 
       {#if pending !== null}

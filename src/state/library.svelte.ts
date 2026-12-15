@@ -19,6 +19,7 @@ import { listDeviceExtensions, readDeviceExtensionApk } from "../lib/extensions/
 import {
   downloadsWriter,
   importDownloads,
+  linkedMihonPages,
   pickDownloadsFolder,
   savedDownloadsFolder,
   scanDownloadsFolder,
@@ -798,22 +799,17 @@ class LibraryState {
     this.sourceNotes = notes;
   }
 
-  /**
-   * Index another app's download folder into this library — read in place, nothing copied.
-   *
-   * Asked once for the folder (a persisted read grant), then one scan. A folder already in the
-   * library is skipped by the importer rather than re-added, so running this twice is safe and is
-   * also how new downloads get picked up: the tree is the source, the rows are a view of it.
-   */
-  async importDownloadsFolder(): Promise<{ result: DownloadsImportResult; folder: string }> {
-    if (this.profile === null) throw new Error(this.notOpenMessage);
-    const playedFolder = await savedDownloadsFolder();
-    const folder = playedFolder ?? (await pickDownloadsFolder());
-    if (folder === null) throw new Error("no folder was chosen");
+  /** Scan the remembered folder, or open Android’s picker to choose a different one. */
+  async importDownloadsFolder(choose = false): Promise<{ result: DownloadsImportResult; folder: string } | null> {
+    const store = this.profile?.store;
+    if (store === undefined) throw new Error(this.notOpenMessage);
+    const saved = choose ? null : await savedDownloadsFolder();
+    const folder = saved ?? await pickDownloadsFolder();
+    if (folder === null) return null;
     const scan = await scanDownloadsFolder();
-    const result = await importDownloads(this.profile.store, scan);
-    if (result.series > 0) await this.refreshLibrary();
-    return { result, folder: folder.name };
+    const result = await importDownloads(store, scan);
+    if (result.series > 0 || result.chapters > 0) await this.refreshLibrary();
+    return { result, folder: scan.folder?.name ?? folder.name };
   }
 
   /**
@@ -1044,9 +1040,15 @@ class LibraryState {
   async pageList(chapterId: string): Promise<{ pages: Page[]; source: "source" | "stored" }> {
     if (this.profile === null) return { pages: [], source: "source" };
     const store = this.profile.store;
-    const provider = providerFor(this.profile.providers, chapterId);
     let failure: unknown = null;
     try {
+      const linked = await linkedMihonPages(store, chapterId);
+      if (linked !== null) return { pages: linked, source: "source" };
+    } catch (error) {
+      failure = error;
+    }
+    try {
+      const provider = providerFor(this.profile.providers, chapterId);
       const fetched = await provider.pages(chapterId);
       const pages = normalizePages(fetched);
       // A provider that answered with pages is the newest truth, and it is written down.
@@ -1055,7 +1057,7 @@ class LibraryState {
         return { pages, source: "source" };
       }
     } catch (error) {
-      failure = error;
+      failure ??= error;
     }
     const stored = usableStoredPages(await store.getPages(chapterId));
     if (stored.length > 0) return { pages: stored, source: "stored" };
@@ -1421,6 +1423,8 @@ class LibraryState {
   /** True when this chapter's position is ours to write. */
   ownsProgress(chapterId: string): boolean {
     if (this.profile === null) return false;
+    // Mihon extensions keep reading state on this device even when their runtime is unavailable.
+    if (chapterId.startsWith("dalvik:")) return true;
     return progressWriter(providerFor(this.profile.providers, chapterId)) === "device";
   }
 
