@@ -31,7 +31,11 @@ export function remember(visible: Set<number>, entries: Array<{ index: number; v
 export function currentPage(
   candidates: Array<{ index: number; distance: number }>,
   fallback: number,
+  atEnd = false,
 ): number {
+  if (atEnd && candidates.length > 0) {
+    return candidates.reduce((last, candidate) => Math.max(last, candidate.index), fallback);
+  }
   let best = fallback;
   let bestDistance = Number.POSITIVE_INFINITY;
   for (const candidate of candidates) {
