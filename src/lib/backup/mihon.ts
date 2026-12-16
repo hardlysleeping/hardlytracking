@@ -119,6 +119,8 @@ export interface MihonExtensionStore {
 
 export interface MihonBackup {
   mangas: MihonManga[];
+  /** Manga records missing a source id or URL, which cannot be restored into a library. */
+  skippedMangaEntries?: number;
   categories: MihonCategory[];
   sources: MihonSource[];
   stores: MihonExtensionStore[];
@@ -260,9 +262,8 @@ export async function readTachibk(bytes: Uint8Array): Promise<MihonBackup> {
     throw new ProtoError("this is a JSON backup, which Mihon does not read either; import it as JSON");
   }
   const top = readFields(raw);
-  const mangas = messages(top, 1)
-    .map(mangaOf)
-    .filter((m): m is MihonManga => m !== null);
+  const rawMangas = messages(top, 1).map(mangaOf);
+  const mangas = rawMangas.filter((m): m is MihonManga => m !== null);
   const categories: MihonCategory[] = messages(top, 2)
     .map((c) => ({
       id: big(c, 3) ?? "0",
@@ -280,7 +281,15 @@ export async function readTachibk(bytes: Uint8Array): Promise<MihonBackup> {
   const preferenceKeys = messages(top, 104)
     .map((p) => str(p, 1) ?? "")
     .filter((k) => k !== "");
-  return { mangas, categories, sources, stores, preferenceKeys, gzipped };
+  return {
+    mangas,
+    skippedMangaEntries: rawMangas.length - mangas.length,
+    categories,
+    sources,
+    stores,
+    preferenceKeys,
+    gzipped,
+  };
 }
 
 /**
