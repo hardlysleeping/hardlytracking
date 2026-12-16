@@ -88,8 +88,8 @@ export async function readBackupFile(bytes: Uint8Array, options: ReadOptions): P
     if (backup.preferenceKeys.length > 0) {
       warnings.push(`${backup.preferenceKeys.length} Mihon settings in the file were ignored — another app's preferences are not this app's settings.`);
     }
-    const unmapped = backup.mangas.filter((manga) => manga.url === "").length;
-    if (unmapped > 0) warnings.push(`${unmapped} entries had no address and were skipped.`);
+    const unmapped = backup.skippedMangaEntries ?? 0;
+    if (unmapped > 0) warnings.push(`${unmapped} entries were skipped because their source or address was missing.`);
     return {
       kind: "mihon",
       label: backup.gzipped ? "Mihon backup (.tachibk, gzipped)" : "Mihon backup (.tachibk)",
