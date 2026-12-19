@@ -79,6 +79,28 @@ export function effectiveLevel(setting: ContentLevel, adultDeclared: boolean): C
   return setting === "adult" && !adultDeclared ? "mature" : setting;
 }
 
+/**
+ * Why an item is refused, in one sentence, or `null` when the level allows it.
+ *
+ * Filtering a list does not cover an item that arrives by name — a package link, an update row, a
+ * route — so the same rule as `allows` is worded once here for a caller that must refuse a write.
+ * The sentence names the setting that would show it, so the refusal is actionable.
+ */
+export function levelRefusal(
+  setting: ContentLevel,
+  item: ContentLevel,
+  adultDeclared: boolean,
+): string | null {
+  if (allows(setting, item, adultDeclared)) return null;
+  if (item === "mature") {
+    return "is rated Mature and hidden by Content: Restricted. Set Content to Mature or Adult in Settings to see it.";
+  }
+  if (setting === "adult" && !adultDeclared) {
+    return "is rated 18+ and hidden until you confirm you are 18 or older in Settings.";
+  }
+  return "is rated 18+ and hidden by your Content setting. Set Content to Adult and confirm your age in Settings to see it.";
+}
+
 /** Keep only what the level allows, in order, without re-walking the list twice. */
 export function filterByLevel<T>(
   items: readonly T[],
