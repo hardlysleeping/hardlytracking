@@ -13,6 +13,8 @@
    * repository or remove anything by being followed. Every action below is a tap of its own.
    */
   import { library } from "../state/library.svelte";
+  import { settings } from "../state/settings.svelte";
+  import { levelOfWarning, levelRefusal } from "../lib/content/levels";
   import { loadRepository, RepositoryError, type Repository } from "../lib/extensions/repository";
   import type { ExtensionEntry } from "../lib/extensions/index";
   import {
@@ -45,6 +47,17 @@
   let allSources = $state(false);
 
   const installedRow = $derived(library.extensions.find((row) => row.packageId === pkg) ?? null);
+
+  /**
+   * Why the content level refuses this package, if it does.
+   *
+   * A package link is a way in that never passed the Extensions list's filter, so the page asks the
+   * same rule itself: Install and Update are hidden and refused, while Disable and Uninstall stay —
+   * lowering the level must still let an installed package be switched off or removed.
+   */
+  const levelBlock = $derived(
+    facts === null ? null : levelRefusal(settings.contentLevel, levelOfWarning(facts.warning), settings.adultDeclared),
+  );
 
   /** A repository a link named that is not an http(s) address cannot be reviewed either. */
   const reviewable = $derived(repoUrl !== null && repoRefusal(repoUrl) === null);
@@ -140,7 +153,7 @@
   async function install(): Promise<void> {
     const wanted = entry;
     const from = repoUrl;
-    if (wanted === null || from === null) return;
+    if (wanted === null || from === null || levelBlock !== null) return;
     busy = "install";
     error = null;
     try {
@@ -158,7 +171,7 @@
   async function update(): Promise<void> {
     const wanted = entry;
     const from = repoUrl;
-    if (wanted === null || from === null) return;
+    if (wanted === null || from === null || levelBlock !== null) return;
     busy = "update";
     error = null;
     try {
@@ -260,12 +273,12 @@
     <!-- The actions come before the record: a package with sixty sources would otherwise put
          Install below a wall of chips. -->
     <div class="acts">
-      {#if facts.actions.includes("install")}
+      {#if facts.actions.includes("install") && levelBlock === null}
         <button class="btn primary" disabled={busy !== null} onclick={() => void install()}>
           {busy === "install" ? "Installing…" : `Install ${facts.availableVersion ?? ""}`.trim()}
         </button>
       {/if}
-      {#if facts.actions.includes("update")}
+      {#if facts.actions.includes("update") && levelBlock === null}
         <button class="btn primary" disabled={busy !== null} onclick={() => void update()}>
           {busy === "update" ? "Updating…" : `Update to ${facts.availableVersion ?? ""}`.trim()}
         </button>
@@ -298,6 +311,10 @@
         <button class="btn" onclick={() => reviewRepository()}>Review repository</button>
       {/if}
     </div>
+
+    {#if levelBlock !== null}
+      <p class="banner">{facts.name} {levelBlock} Install and update are hidden.</p>
+    {/if}
 
     {#if reviewable && !facts.repoAdded && !facts.upstreamRemoved}
       <p class="hint">
