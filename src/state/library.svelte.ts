@@ -34,6 +34,7 @@ import type { RepoRow, SourceMappingRow, ViewStateRow } from "../lib/db/store";
 import { BACKGROUND_GRACE_MS, viewStateKey } from "../lib/history";
 import { nextUnread, seriesOfPosition } from "../lib/library/continue";
 import { settings } from "./settings.svelte";
+import { levelOfWarning, levelRefusal } from "../lib/content/levels";
 import { incognito } from "./incognito.svelte";
 import { sourceMarks } from "./source-marks.svelte";
 import { shouldKeepTitle } from "../lib/offline/policy";
@@ -710,6 +711,10 @@ class LibraryState {
    */
   async installEntry(entry: ExtensionEntry, repoUrl: string): Promise<InstalledExtension> {
     if (this.profile === null) throw new Error(this.notOpenMessage);
+    // A list can be filtered by content level, but a package link or an update row arrives by
+    // name. The same rule refuses every install path here, before anything is downloaded.
+    const refusal = levelRefusal(settings.contentLevel, levelOfWarning(entry.contentWarning), settings.adultDeclared);
+    if (refusal !== null) throw new Error(`${entry.name} ${refusal}`);
     // A portable package has no APK to unpack: its bytes are one provider module, and the row says
     // so. Sending it down the APK path asked the runtime to install a `.js` as an Android package.
     if (entry.portable !== undefined) return this.installPortableEntry(entry.portable, repoUrl);
