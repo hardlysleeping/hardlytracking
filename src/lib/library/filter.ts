@@ -23,6 +23,13 @@ export interface LibraryFilter {
   sources: string[];
   /** Reads the mapping rows: a series with a source mapping is "tracked". */
   tracked: "any" | "tracked" | "untracked";
+  /**
+   * Only series with at most this many chapters. `null` = no limit.
+   *
+   * A series with no stored chapter list has an unknown length, not a length of zero, so it is
+   * left out while this is set rather than presented as a very short read.
+   */
+  maxChapters: number | null;
 }
 
 export const EMPTY_FILTER: LibraryFilter = {
@@ -32,7 +39,15 @@ export const EMPTY_FILTER: LibraryFilter = {
   statuses: [],
   sources: [],
   tracked: "any",
+  maxChapters: null,
 };
+
+/** A positive whole chapter count, or null for "any length". Tolerates old/foreign saved filters. */
+export function maxChaptersOf(value: unknown): number | null {
+  if (typeof value !== "number" || !Number.isFinite(value)) return null;
+  const cap = Math.floor(value);
+  return cap >= 1 ? cap : null;
+}
 
 /**
  * What the query knows about one series.
@@ -65,7 +80,8 @@ export function isEmptyFilter(filter: LibraryFilter): boolean {
     !filter.notDownloaded &&
     filter.statuses.length === 0 &&
     filter.sources.length === 0 &&
-    filter.tracked === "any"
+    filter.tracked === "any" &&
+    maxChaptersOf(filter.maxChapters) === null
   );
 }
 
@@ -102,6 +118,12 @@ export function matchesFilter(filter: LibraryFilter, facts: QueryFacts, series: 
   if (filter.tracked === "tracked" && !tracked) return false;
   if (filter.tracked === "untracked" && tracked) return false;
 
+  const maxChapters = maxChaptersOf(filter.maxChapters);
+  if (maxChapters !== null) {
+    const total = facts.total.get(series.id) ?? 0;
+    if (total === 0 || total > maxChapters) return false;
+  }
+
   return true;
 }
 
@@ -123,6 +145,8 @@ export function mergeFilter(base: LibraryFilter, extra: Partial<LibraryFilter>):
     merged.sources = [...new Set([...base.sources, ...extra.sources])];
   }
   if (extra.tracked !== undefined && extra.tracked !== "any") merged.tracked = extra.tracked;
+  const maxChapters = maxChaptersOf(extra.maxChapters);
+  if (maxChapters !== null) merged.maxChapters = maxChapters;
   return merged;
 }
 
@@ -154,6 +178,10 @@ export function activeChips(filter: LibraryFilter): FilterChip[] {
   } else if (filter.notDownloaded) {
     chips.push({ key: "notDownloaded", label: "Not downloaded" });
   }
+  const maxChapters = maxChaptersOf(filter.maxChapters);
+  if (maxChapters !== null) {
+    chips.push({ key: "maxChapters", label: `Up to ${maxChapters} ${maxChapters === 1 ? "chapter" : "chapters"}` });
+  }
   for (const status of filter.statuses) chips.push({ key: STATUS_PREFIX + status, label: status });
   for (const source of filter.sources) chips.push({ key: SOURCE_PREFIX + source, label: source });
   if (filter.tracked === "tracked") chips.push({ key: "tracked", label: "Tracked" });
@@ -176,6 +204,7 @@ export function withoutChip(filter: LibraryFilter, key: string): LibraryFilter {
   if (key === "notDownloaded") return { ...filter, notDownloaded: false };
   if (key === "downloads") return { ...filter, downloaded: false, notDownloaded: false };
   if (key === "tracked") return { ...filter, tracked: "any" };
+  if (key === "maxChapters") return { ...filter, maxChapters: null };
   if (key.startsWith(STATUS_PREFIX)) {
     const status = key.slice(STATUS_PREFIX.length);
     return { ...filter, statuses: filter.statuses.filter((row) => row !== status) };
