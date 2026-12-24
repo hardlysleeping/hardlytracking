@@ -39,21 +39,6 @@
   const groups = $derived(splitAroundCenter(items));
 </script>
 
-{#snippet seat(destination: Destination)}
-  <button
-    class="item"
-    class:on={live && active === destination.id}
-    aria-current={live && active === destination.id ? "page" : undefined}
-    aria-label={destination.label}
-    title={destination.label}
-    tabindex={live ? undefined : -1}
-    onclick={() => onpick?.(destination)}
-    animate:flip={{ duration: 180 }}
-  >
-    <svg viewBox="0 0 24 24" aria-hidden="true"><path d={destination.icon} /></svg>
-  </button>
-{/snippet}
-
 <!--
   `inert` rather than `aria-hidden`: the preview's buttons must not be reachable by tab or by a
   screen reader's cursor, but `aria-hidden` on a container of buttons is its own accessibility
@@ -68,7 +53,18 @@
 >
   <div class="group">
     {#each groups.left as destination (destination.id)}
-      {@render seat(destination)}
+      <button
+        class="item"
+        class:on={live && active === destination.id}
+        aria-current={live && active === destination.id ? "page" : undefined}
+        aria-label={destination.label}
+        title={destination.label}
+        tabindex={live ? undefined : -1}
+        onclick={() => onpick?.(destination)}
+        animate:flip={{ duration: 180 }}
+      >
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d={destination.icon} /></svg>
+      </button>
     {/each}
   </div>
   <button
@@ -84,7 +80,18 @@
   </button>
   <div class="group">
     {#each groups.right as destination (destination.id)}
-      {@render seat(destination)}
+      <button
+        class="item"
+        class:on={live && active === destination.id}
+        aria-current={live && active === destination.id ? "page" : undefined}
+        aria-label={destination.label}
+        title={destination.label}
+        tabindex={live ? undefined : -1}
+        onclick={() => onpick?.(destination)}
+        animate:flip={{ duration: 180 }}
+      >
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d={destination.icon} /></svg>
+      </button>
     {/each}
   </div>
 </nav>
