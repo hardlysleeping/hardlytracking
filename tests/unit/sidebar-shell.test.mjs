@@ -29,3 +29,14 @@ test("the settings preview draws the real bar and says the center button is fixe
   assert.match(settings, /<BottomBar items=\{previewItems\} \/>/);
   assert.match(settings, /center button is fixed/i);
 });
+
+test("the phone center button opens the pinned-collections sheet, not a route", () => {
+  assert.match(shell, /import Sheet from "\.\/Sheet\.svelte"/);
+  assert.match(shell, /let collectionsOpen = \$state\(false\)/);
+  assert.match(shell, /<BottomBar[\s\S]*?items=\{bar\}[\s\S]*?collectionsOpen=\{collectionsOpen\}[\s\S]*?oncollections=\{\(\) => \(collectionsOpen = true\)\}/);
+  assert.match(shell, /<Sheet open=\{collectionsOpen\} title="Pinned collections" onclose=\{\(\) => \(collectionsOpen = false\)\}>/);
+  assert.match(shell, /Collections are hidden while Privacy lock is on\./);
+  assert.match(shell, /No collections are pinned to the sidebar yet\./);
+  assert.match(shell, /openCollection\(category\.id\)/);
+  assert.match(shell, /Open Library<\/button>/);
+});

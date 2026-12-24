@@ -21,11 +21,15 @@
   import { libraryMemory } from "../state/libraryview.svelte";
   import { settings } from "../state/settings.svelte";
   import BottomBar from "./BottomBar.svelte";
+  import Sheet from "./Sheet.svelte";
 
   let { active, routeKey = "", children }: { active: string; routeKey?: string; children: Snippet } = $props();
 
   /** The scroller. Bound so the shell can decide whether this screen needs one at all. */
   let frame = $state<HTMLElement | null>(null);
+
+  /** The phone's pinned-collections drawer; a sheet, not a route. */
+  let collectionsOpen = $state(false);
 
   /**
    * A screen that fits does not scroll.
@@ -190,6 +194,7 @@
   const collections = $derived(sidebarCollections(categories.items, privacy.locked));
 
   function openCollection(id: string): void {
+    collectionsOpen = false;
     libraryMemory.collection = id;
     settings.set("libraryCollection", id);
     go("/library");
@@ -310,7 +315,38 @@
       One component for the real menu and for the picture of it in Settings, so the settings preview
       cannot show a bar the app does not draw.
     -->
-    <BottomBar items={bar} {active} floating onpick={(destination) => go(destination.href)} />
+    <BottomBar
+      items={bar}
+      {active}
+      floating
+      collectionsOpen={collectionsOpen}
+      onpick={(destination) => go(destination.href)}
+      oncollections={() => (collectionsOpen = true)}
+    />
+    <Sheet open={collectionsOpen} title="Pinned collections" onclose={() => (collectionsOpen = false)}>
+      {#if privacy.locked}
+        <p class="sheet-note">Collections are hidden while Privacy lock is on.</p>
+      {:else if collections.length === 0}
+        <p class="sheet-note">No collections are pinned to the sidebar yet.</p>
+        <p class="sheet-note">Open Library → Categories… and use the sidebar glyph to pin one.</p>
+        <button class="btn primary sheet-action" onclick={() => { collectionsOpen = false; go("/library"); }}>Open Library</button>
+      {:else}
+        <div class="collectionlist">
+          {#each collections as category (category.id)}
+            {@const current = active === "library" && libraryMemory.collection === category.id}
+            <button
+              class="collectionrow"
+              class:on={current}
+              aria-current={current ? "true" : undefined}
+              onclick={() => openCollection(category.id)}
+            >
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d={SIDEBAR_PATH} /></svg>
+              <span>{category.name}</span>
+            </button>
+          {/each}
+        </div>
+      {/if}
+    </Sheet>
   {/if}
 </div>
 
@@ -640,6 +676,70 @@
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
+  }
+
+  .sheet-note {
+    margin: 0;
+    color: var(--text-2);
+    font-size: var(--t-sm);
+    line-height: 1.5;
+  }
+
+  .sheet-action {
+    justify-self: start;
+  }
+
+  .collectionlist {
+    display: grid;
+    gap: var(--s2);
+  }
+
+  .collectionrow {
+    all: unset;
+    box-sizing: border-box;
+    cursor: pointer;
+    min-height: 44px;
+    display: flex;
+    align-items: center;
+    gap: var(--s3);
+    padding: 0 var(--s3);
+    border: 1px solid var(--line);
+    border-radius: var(--r2);
+    background: var(--surface);
+    color: var(--text-1);
+    transition:
+      border-color var(--dur),
+      background var(--dur),
+      transform var(--dur);
+  }
+
+  .collectionrow svg {
+    width: 18px;
+    height: 18px;
+    flex: none;
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 1.6;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+    color: var(--text-3);
+  }
+
+  .collectionrow:hover {
+    border-color: var(--line-strong);
+  }
+
+  .collectionrow:active {
+    transform: scale(0.985);
+  }
+
+  .collectionrow.on {
+    border-color: var(--accent);
+    background: var(--surface-2);
+  }
+
+  .collectionrow.on svg {
+    color: var(--accent);
   }
 
   /* Visible only while focused: a skip link that shows all the time is chrome
