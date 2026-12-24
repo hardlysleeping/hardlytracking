@@ -22,7 +22,7 @@
   import { settings } from "../state/settings.svelte";
   import BottomBar from "./BottomBar.svelte";
 
-  let { active, routeName = "", routeKey = "", children }: { active: string; routeName?: string; routeKey?: string; children: Snippet } = $props();
+  let { active, routeKey = "", children }: { active: string; routeKey?: string; children: Snippet } = $props();
 
   /** The scroller. Bound so the shell can decide whether this screen needs one at all. */
   let frame = $state<HTMLElement | null>(null);
@@ -238,7 +238,7 @@
         <div class="navgroup" role="group" aria-label="Collections">
           <span class="glabel" aria-hidden="true">Collections</span>
           {#each collections as category (category.id)}
-            {@const current = routeName === "library" && libraryMemory.collection === category.id}
+            {@const current = active === "library" && libraryMemory.collection === category.id}
             <button
               class="item collection-item"
               class:on={current}

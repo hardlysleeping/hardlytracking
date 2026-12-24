@@ -1,7 +1,7 @@
 # Sidebar-pinned collections — design
 
 Date: 2026-12-24
-Status: awaiting approval
+Status: approved
 
 ## Intent
 

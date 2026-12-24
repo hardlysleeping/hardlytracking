@@ -1,6 +1,6 @@
 <script lang="ts">
   /**
-   * The category rail: the eye, the pin, and one row per category.
+   * The category rail: the eye, the pin, the sidebar mark, and one row per category.
    *
    * This is HardlyReader's look, ported: the band above the list (eye on the left,
    * pin on the right), rows that wear the pin's ring and underlight when pinned,
