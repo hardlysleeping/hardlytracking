@@ -16,6 +16,7 @@ import type { SourceProvider } from "./source";
 import { openDatabase, type Database } from "../lib/db/open";
 import { LibraryStore } from "../lib/db/store";
 import { dbCookieJar, type CookieJar } from "../lib/webview/store";
+import { detectPlatform } from "../lib/webview/index";
 import { hostOf } from "../lib/webview/cookies";
 import { loginSource, type LoginConsent, type LoginResult } from "./mihon-bridge";
 import { grantConsent, isGranted, revokeConsent, type ConsentGrant } from "../lib/webview/consent";
@@ -214,37 +215,6 @@ export async function openLibraryProfile(options: OpenProfileOptions = {}): Prom
   // this page is being served by a PC that is an HT-Server, and then its registry is the list — the
   // same list a paired phone reads, so the two screens cannot disagree.
   const hostRegistry = options.localFirst ? null : await openHostRegistry(store);
-  const config: RegistryConfig = {
-    store,
-    localFirst: options.localFirst ?? false,
-    // `null` is the local-only build; only an absent option means "the default runtime".
-    mihonBase: options.mihonBase === undefined ? apiUrl("/api/mihon") : options.mihonBase,
-    dalvikBase: options.dalvikBase === undefined ? apiUrl("/api/dalvik") : options.dalvikBase,
-    ...(options.fetchImpl === undefined ? {} : { fetchImpl: options.fetchImpl }),
-    archiveEnabled: () => switches.archive,
-    // The session: the jar this device keeps, and the UA the webview logged in with. Read on every
-    // call, because the runtime's own jar is memory-only and has no read route (matrix row HTTP-07).
-    cookies: jar,
-    userAgent: () => sessionUserAgent,
-    ...(hostRegistry === null ? {} : { extensionList: () => hostRegistry.list() }),
-  };
-  const registry = await createProviders(config);
-
-  let dalvik = registry.dalvik;
-  const providers = registry.providers;
-
-  /** The built-ins are this device's — the archive switch and the HT-Server pairing — so they never
-   * come from a host registry, which holds APKs only. */
-  async function listExtensions(): Promise<InstalledExtension[]> {
-    if (hostRegistry === null) return (await store.listExtensions()).map(row => row.extensionId === BUILTIN_SUWAYOMI_ID ? { ...row, enabled: suwayomiEnabled() } : row);
-    // A portable package or a Suwatte runner is this device's own code, never the PC's, so it
-    // belongs on this side of the split even when the APK rows come from a host registry.
-    const own = (await store.listExtensions()).filter(
-      (row) => row.builtin === true || row.portable !== undefined || row.runner !== undefined,
-    );
-    return [...own.map(row => row.extensionId === BUILTIN_SUWAYOMI_ID ? { ...row, enabled: suwayomiEnabled() } : row), ...(await hostRegistry.list())];
-  }
-
   /**
    * The consent gate, read from this device's own store.
    *
@@ -265,6 +235,38 @@ export async function openLibraryProfile(options: OpenProfileOptions = {}): Prom
       const kept = revokeConsent(grants, sourceId);
       if (kept.length !== grants.length) await store.setPref(CONSENT_PREF, kept);
     },
+  }
+
+  const config: RegistryConfig = {
+    store,
+    localFirst: options.localFirst ?? false,
+    // `null` is the local-only build; only an absent option means "the default runtime".
+    mihonBase: options.mihonBase === undefined ? apiUrl("/api/mihon") : options.mihonBase,
+    dalvikBase: options.dalvikBase === undefined ? apiUrl("/api/dalvik") : options.dalvikBase,
+    ...(options.fetchImpl === undefined ? {} : { fetchImpl: options.fetchImpl }),
+    archiveEnabled: () => switches.archive,
+    // The session: the jar this device keeps, and the UA the webview logged in with. Read on every
+    // call, because the runtime's own jar is memory-only and has no read route (matrix row HTTP-07).
+    cookies: jar,
+    cookieConsent: consent.isGranted,
+    userAgent: () => sessionUserAgent,
+    ...(hostRegistry === null ? {} : { extensionList: () => hostRegistry.list() }),
+  };
+  const registry = await createProviders(config);
+
+  let dalvik = registry.dalvik;
+  const providers = registry.providers;
+
+  /** The built-ins are this device's — the archive switch and the HT-Server pairing — so they never
+   * come from a host registry, which holds APKs only. */
+  async function listExtensions(): Promise<InstalledExtension[]> {
+    if (hostRegistry === null) return (await store.listExtensions()).map(row => row.extensionId === BUILTIN_SUWAYOMI_ID ? { ...row, enabled: suwayomiEnabled() } : row);
+    // A portable package or a Suwatte runner is this device's own code, never the PC's, so it
+    // belongs on this side of the split even when the APK rows come from a host registry.
+    const own = (await store.listExtensions()).filter(
+      (row) => row.builtin === true || row.portable !== undefined || row.runner !== undefined,
+    );
+    return [...own.map(row => row.extensionId === BUILTIN_SUWAYOMI_ID ? { ...row, enabled: suwayomiEnabled() } : row), ...(await hostRegistry.list())];
   }
 
   const profile: LibraryProfile = {
@@ -621,6 +623,11 @@ export async function openLibraryProfile(options: OpenProfileOptions = {}): Prom
         }
         return;
       }
+      if (!enabled) {
+        const row = dalvik?.extensions.find((entry) => entry.extensionId === extensionId)
+          ?? (hostRegistry === null ? await store.getExtension(extensionId) : (await hostRegistry.list()).find((entry) => entry.extensionId === extensionId));
+        for (const source of row?.sources ?? []) await consent.revoke(source.id);
+      }
       if (hostRegistry !== null) {
         await hostRegistry.setEnabled(extensionId, enabled);
         const row = (await hostRegistry.list()).find((extension) => extension.extensionId === extensionId);
@@ -685,6 +692,9 @@ export async function openLibraryProfile(options: OpenProfileOptions = {}): Prom
         throw new Error("no extension host answered /capabilities, so there is no runtime to sign in to");
       }
       const bare = sourceId.replace(/^dalvik:/, "").replace(/^src:/, "");
+      if (detectPlatform() === "capacitor" && dalvik.capabilities.sourceSessions !== 1) {
+        return { status: "unsupported", sourceId: bare, reason: "Sign-in requires an updated extension runtime with separate source sessions." };
+      }
       // The site comes from the installed extension's own source list — the same value the
       // provider hands the runtime as `source-base-url`, so both ends scope the cookies to one host.
       const found = dalvik.extensions

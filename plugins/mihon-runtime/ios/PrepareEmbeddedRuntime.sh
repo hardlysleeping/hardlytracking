@@ -34,7 +34,10 @@ OPENJDK_SHA256="f21681caae40e508647e7f18c9082f27fa9aa67ee7f1376725eae528fa2d38cb
 JAVA_BUNDLE_URL="https://github.com/1Selxo/Mangatan/releases/download/embedded-openjdk-ios13-v16/java_bundle-device.zip"
 JAVA_BUNDLE_SHA256="15369b9bb9dfdd400c18c56b30e2f6cf316b81d4e0bae5ddd6b1fe72355c4b0b"
 
-if [ -d "${FRAMEWORKS_DIR}/OpenJDKRuntime.xcframework" ] && [ -f "${RUNTIME_DIR}/MExtensionServer.jar" ]; then
+if [ -d "${FRAMEWORKS_DIR}/OpenJDKRuntime.xcframework" ] &&
+   [ -f "${RUNTIME_DIR}/java-logging-shim.jar" ] &&
+   [ -f "${RUNTIME_DIR}/MExtensionServer.jar" ] &&
+   [ "$(/usr/bin/shasum -a 256 "${RUNTIME_DIR}/MExtensionServer.jar" | /usr/bin/cut -d ' ' -f 1)" = "${SERVER_SHA256}" ]; then
   echo "embedded runtime already prepared"
   exit 0
 fi

@@ -101,3 +101,22 @@ test("a shell without the plugin says so at once instead of waiting out a deadli
   assert.equal(result.baseUrl, null);
   assert.equal(result.error, "This build has no registered on-device extension runtime plugin.");
 });
+
+test("the phone login asks only for the approved host, including on a redirect", async () => {
+  const { webviewDriver, loginInWebview } = await import("../../src/lib/webview/index.ts");
+  const plugin = { async open(request) {
+    assert.equal(request.sourceHost, "reader.test");
+    return {
+      cookies: ["ok=yes; Domain=reader.test", "no=foreign; Domain=login.test"],
+      url: "https://login.test/",
+      userAgent: "Test WebView",
+    };
+  }};
+  const result = await withBridge(
+    { Plugins: { WebviewLogin: plugin } },
+    () => loginInWebview({ url: "https://reader.test/login", hosts: ["reader.test"] }, webviewDriver("capacitor")),
+  );
+  assert.equal(result.status, "ok");
+  assert.deepEqual(result.cookies.map(c => c.name), ["ok"]);
+  assert.equal(result.userAgent, "Test WebView");
+});

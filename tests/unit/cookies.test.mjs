@@ -39,7 +39,7 @@ async function withMock(body, options = {}) {
 function wire(mock, jar = memoryCookieJar()) {
   const client = new DalvikClient({ baseUrl: mock.baseUrl });
   const extensions = [{ extensionId: mock.extensionId, packageId: PACKAGE_NAME, name: EXTENSION_NAME, sources: mock.sources() }];
-  const provider = createDalvikProvider({ client, extensions, cookies: jar });
+  const provider = createDalvikProvider({ client, extensions, cookies: jar, cookieConsent: async () => true });
   return { client, extensions, jar, provider };
 }
 
@@ -260,6 +260,7 @@ test("the webview UA goes only where the session goes", async () => {
       client,
       extensions,
       cookies: jar,
+      cookieConsent: async () => true,
       userAgent: () => "HardlyTracking-Test/1.0",
     });
     const sourceId = `dalvik:src:${SOURCE_IDS.html}`;
@@ -393,4 +394,31 @@ test("a 401 from the host is a DalvikError with the login page on it", async () 
       return true;
     });
   });
+});
+
+test("two sources on one host need separate grants, checked again after revocation", async () => {
+  const calls = [];
+  const client = { call: async (call, { auth }) => {
+    calls.push(auth);
+    return { body: { mangas: [] }, setCookie: ["session=changed; Path=/"] };
+  }};
+  const jar = memoryCookieJar();
+  await jar.remember("example.com", ["session=abc; Path=/"]);
+  const sources = ["1", "2"].map(id => ({ id, name: id, baseUrl: "https://example.com" }));
+  let granted = true;
+  const provider = createDalvikProvider({
+    client, extensions: [{ extensionId: "ext", sources }], cookies: jar,
+    cookieConsent: async (id, host) => granted && id === "1" && host === "example.com",
+    userAgent: () => "WebView",
+  });
+  await provider.popular("dalvik:src:2", 1);
+  assert.equal(calls[0].cookie, undefined);
+  assert.equal(calls[0].userAgent, undefined);
+  await provider.popular("dalvik:src:1", 1);
+  assert.equal(calls[1].cookie, "session=abc");
+  assert.equal(calls[1].userAgent, "WebView");
+  granted = false;
+  await provider.popular("dalvik:src:1", 2);
+  assert.equal(calls[2].cookie, undefined);
+  assert.equal(calls[2].userAgent, undefined);
 });

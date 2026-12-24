@@ -40,7 +40,7 @@ services:
     restart: unless-stopped
 
   # M-Extension-Server: the real Mihon extension host. Build it once from its source —
-  #   git clone https://github.com/kodjodevf/M-Extension-Server ../M-Extension-Server
+  #   git clone https://github.com/hardlysleeping/M-Extension-Server ../M-Extension-Server
   #   docker build -t mextension-server:local ../M-Extension-Server
   # The image carries a JRE and the Android SDK stubs the APKs link against, so it is the only
   # piece of this stack that can execute a Mihon extension at all.
@@ -55,7 +55,8 @@ services:
     # competes with the reader on the same machine.
     cpus: 1.0
     ports:
-      - "8792:8080"
+      # Only the app proxy should expose the runtime to other devices.
+      - "127.0.0.1:8792:8080"
     restart: unless-stopped
 
 volumes:

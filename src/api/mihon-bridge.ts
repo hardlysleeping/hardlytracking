@@ -144,7 +144,14 @@ export async function loginSource(target: LoginTarget, deps: LoginDeps): Promise
   if (outcome.status === "unsupported") return { status: "unsupported", sourceId, reason: outcome.reason };
   if (outcome.status === "failed") return { status: "failed", sourceId, reason: outcome.reason };
 
-  const setCookie = outcome.cookies.map((cookie) => `${cookie.name}=${cookie.value}`);
+  // The source may have been disabled while the sign-in page was open.
+  if (deps.consent !== undefined && !(await deps.consent.isGranted(sourceId, host))) {
+    return { status: "consent", sourceId, host, question: consentQuestion(host) };
+  }
+  const setCookie = outcome.cookies.map((cookie) => {
+    const expires = cookie.expires === undefined ? "" : `; Expires=${new Date(cookie.expires).toUTCString()}`;
+    return `${cookie.name}=${cookie.value}${expires}${cookie.secure ? "; Secure" : ""}`;
+  });
   const stored = await deps.jar.remember(host, setCookie);
   // The UA is remembered by the provider's `userAgent` seam (the webview's own string), not here:
   // this file must not become a second place a session is configured from.
@@ -155,7 +162,13 @@ export async function loginSource(target: LoginTarget, deps: LoginDeps): Promise
       const cookie = await deps.jar.header(host);
       await deps.client.call(
         { method: "getPopularManga", extensionId: extension.extensionId, sourceId: id, page: 1 },
-        { auth: { ...(cookie === undefined ? {} : { cookie }), sourceBaseUrl: target.baseUrl } },
+        {
+          auth: {
+            ...(cookie === undefined ? {} : { cookie }),
+            ...(cookie && outcome.userAgent ? { userAgent: outcome.userAgent } : {}),
+            sourceBaseUrl: target.baseUrl,
+          },
+        },
       );
     });
 

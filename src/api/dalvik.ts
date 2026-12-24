@@ -191,6 +191,7 @@ export interface DalvikResult<T> {
 export interface DalvikCapabilities {
   /** The `/dalvik` call surface itself — without it nothing else in this file works. */
   mangayomiMihonBridge: number;
+  sourceSessions?: number;
   imageProxy?: boolean;
   extensionHandles?: boolean;
   [key: string]: unknown;
@@ -326,7 +327,7 @@ export class DalvikClient {
     try {
       response = await this.fetchImpl(`${this.baseUrl}/dalvik`, {
         method: "POST",
-        headers: apiHeaders({ "content-type": "application/json", ...authHeaders(options.auth) }),
+        headers: apiHeaders({ "content-type": "application/json", "x-hardlytracking-session": "1", ...authHeaders(options.auth) }),
         body: JSON.stringify(call),
         signal: controller.signal,
       });
@@ -596,6 +597,8 @@ export interface DalvikProviderOptions {
    * jar a source that needs a login simply answers 401 and the UI offers to log in.
    */
   cookies?: CookieJar;
+  /** No grant means no access to the device jar, even on a shared domain. */
+  cookieConsent?: (sourceId: string, host: string) => Promise<boolean>;
   /** The UA the webview logged in with, so the runtime presents the same identity (WEB-10). */
   userAgent?: () => string | undefined;
   /** Loopback port of the app's webview bridge, for challenge pages the extension opens. */
@@ -708,8 +711,13 @@ export function createDalvikProvider(options: DalvikProviderOptions): SourceProv
    * the source's site — the runtime scopes what we send with that same host, so the two ends agree
    * on which jar the pairs belong in.
    */
-  async function authFor(sourceBaseUrl: string | undefined): Promise<DalvikAuth> {
+  async function grantedHost(sourceId: string | undefined, sourceBaseUrl: string | undefined) {
     const host = sourceBaseUrl === undefined ? null : hostOf(sourceBaseUrl);
+    return host && sourceId && await options.cookieConsent?.(sourceId, host) ? host : null;
+  }
+
+  async function authFor(sourceId: string | undefined, sourceBaseUrl: string | undefined): Promise<DalvikAuth> {
+    const host = await grantedHost(sourceId, sourceBaseUrl);
     const cookie = host === null || options.cookies === undefined ? undefined : await options.cookies.header(host);
     // The stored webview UA is the identity of a *session*, so it travels only where that session's
     // cookies travel. Sent with every call it made the extension browse as a browser everywhere, and
@@ -735,7 +743,7 @@ export function createDalvikProvider(options: DalvikProviderOptions): SourceProv
    * provider instead of something each call site has to remember to do.
    */
   async function invoke<T>(call: DalvikCall, sourceBaseUrl: string | undefined): Promise<DalvikResult<T>> {
-    const auth = await authFor(sourceBaseUrl);
+    const session = async () => ({ auth: await authFor(call.sourceId, sourceBaseUrl) });
     const settings =
       options.preferences === undefined || call.sourceId === undefined
         ? undefined
@@ -743,16 +751,16 @@ export function createDalvikProvider(options: DalvikProviderOptions): SourceProv
     const body = settings === undefined || settings.length === 0 ? call : { ...call, preferences: settings };
     let result: DalvikResult<T>;
     try {
-      result = await client.call<T>(body, { auth });
+      result = await client.call<T>(body, await session());
     } catch (error) {
       const retry = apkForRetry(call, error);
       if (retry === undefined) throw error;
       // The runtime forgot this extension (it keeps APKs in memory, keyed by their hash). Hand it
       // the bytes we kept, once: a second failure is a real failure and belongs to the caller.
-      result = await client.call<T>({ ...body, data: retry }, { auth });
+      result = await client.call<T>({ ...body, data: retry }, await session());
     }
     if (result.setCookie.length > 0 && options.cookies !== undefined) {
-      const host = sourceBaseUrl === undefined ? null : hostOf(sourceBaseUrl);
+      const host = await grantedHost(call.sourceId, sourceBaseUrl);
       if (host !== null) await options.cookies.remember(host, result.setCookie);
     }
     return result;
