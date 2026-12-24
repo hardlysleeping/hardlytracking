@@ -8,7 +8,7 @@ import WebKit
 public class WebviewLoginPlugin: CAPPlugin, CAPBridgedPlugin {
     public let identifier = "WebviewLoginPlugin"
     public let jsName = "WebviewLogin"
-    public let pluginMethods = [CAPPluginMethod(name: "open", returnType: CAPPluginReturnPromise)]
+    public let pluginMethods: [CAPPluginMethod] = [CAPPluginMethod(name: "open", returnType: CAPPluginReturnPromise)]
 
     @objc func open(_ call: CAPPluginCall) {
         DispatchQueue.main.async {

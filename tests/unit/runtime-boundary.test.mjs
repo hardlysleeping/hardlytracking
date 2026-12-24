@@ -238,6 +238,7 @@ test("the runtime plugin is four control calls, and the C header exports four fu
 
 test("source sign-in uses an ephemeral WebView without app bridge handlers", () => {
   const login = read("plugins/mihon-runtime/ios/Classes/WebviewLoginPlugin.swift");
+  assert.match(login, /pluginMethods: \[CAPPluginMethod\] =/);
   assert.match(login, /websiteDataStore = \.nonPersistent\(\)/);
   assert.match(login, /getString\("sourceHost"\)/);
   assert.doesNotMatch(login, /addScriptMessageHandler|userContentController|WKWebsiteDataStore\.default/);
