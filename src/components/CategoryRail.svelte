@@ -9,7 +9,7 @@
    */
   import { privacy } from "../state/privacy.svelte";
   import { categories } from "../state/categories.svelte";
-  import { EYE_PATHS, MARKER_PATH, PIN_WORDS, visibleCategories, viewSummary } from "../lib/categories";
+  import { EYE_PATHS, MARKER_PATH, PIN_WORDS, SIDEBAR_PATH, visibleCategories, viewSummary } from "../lib/categories";
 
   interface Props {
     selected: string | null;
@@ -85,6 +85,18 @@
           onclick={() => categories.togglePin(category.id)}
         >
           <svg class="pin" viewBox="0 0 24 24" aria-hidden="true"><path d={MARKER_PATH} /></svg>
+        </button>
+
+        <button
+          disabled={privacy.locked}
+          class="sidebar-seat small"
+          class:on={category.sidebarPinned === true}
+          aria-label={category.sidebarPinned ? `Remove ${category.name} from sidebar` : `Pin ${category.name} to sidebar`}
+          title={category.sidebarPinned ? `Remove ${category.name} from sidebar` : `Pin ${category.name} to sidebar`}
+          aria-pressed={category.sidebarPinned === true}
+          onclick={() => categories.toggleSidebarPinned(category.id)}
+        >
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d={SIDEBAR_PATH} /></svg>
         </button>
       </li>
     {/each}
@@ -253,6 +265,18 @@
 
   .eye.hidden {
     color: color-mix(in srgb, var(--tone-pinned) 60%, var(--muted));
+  }
+
+  .sidebar-seat path {
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 1.7;
+    stroke-linejoin: round;
+    stroke-linecap: round;
+  }
+
+  .sidebar-seat.on {
+    color: var(--accent-text);
   }
 
   .new {

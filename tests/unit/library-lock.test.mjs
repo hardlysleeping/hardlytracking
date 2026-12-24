@@ -183,3 +183,26 @@ test('all eye/pin cycles survive; locked eye/setHidden/assign/source writes cann
   assert.deepEqual(visibleRows(rows.map(r=>({seriesId:r.id})),ctx,id=>rows.find(r=>r.id===id).categoryIds).map(r=>r.seriesId),['local:mixed']);
   await privacy.attemptUnlock(PIN); assert.equal(categories.hiddenView,'revealed'); assert.equal(sources.hiddenView,'only');
 });
+
+test('the sidebar pin is refused while locked, persists when open, and never stores false', async () => {
+  const privacy = state('privacy', 'privacy');
+  const categories = state('categories', 'categories', privacy);
+  const store = new LibraryStore(memoryDatabase());
+  await store.putCategory({ id: 'reading', name: 'Actively Reading', order: 0, hidden: false, pinned: true, tabPinned: true });
+  await categories.load(store);
+
+  privacy.lock();
+  await categories.toggleSidebarPinned('reading');
+  assert.equal((await store.listCategories())[0].sidebarPinned, undefined);
+
+  await privacy.attemptUnlock(PIN);
+  await categories.toggleSidebarPinned('reading');
+  const marked = (await store.listCategories())[0];
+  assert.equal(marked.sidebarPinned, true);
+  assert.equal(marked.pinned, true, 'the rail pin is unchanged');
+  assert.equal(marked.tabPinned, true, 'the tab pin is unchanged');
+  assert.equal(categories.items.find((c) => c.id === 'reading').sidebarPinned, true);
+
+  await categories.toggleSidebarPinned('reading');
+  assert.equal('sidebarPinned' in (await store.listCategories())[0], false);
+});

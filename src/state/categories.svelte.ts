@@ -135,6 +135,25 @@ class CategoriesState {
     await this.setTabPinned(categoryId, current.tabPinned !== true);
   }
 
+  /** The sidebar mark, separate from the rail pin and the tab pin. */
+  async setSidebarPinned(categoryId: string, pinned: boolean): Promise<void> {
+    if (privacy.locked) return;
+    const current = this.items.find((c) => c.id === categoryId);
+    if (current === undefined || this.#store === null) return;
+    if ((current.sidebarPinned === true) === pinned) return;
+    const next: Category = { ...current };
+    if (pinned) next.sidebarPinned = true;
+    else delete next.sidebarPinned;
+    await this.#store.putCategory(next);
+    await this.#refreshAfterEdit();
+  }
+
+  async toggleSidebarPinned(categoryId: string): Promise<void> {
+    const current = this.items.find((c) => c.id === categoryId);
+    if (current === undefined) return;
+    await this.setSidebarPinned(categoryId, current.sidebarPinned !== true);
+  }
+
   async cycleHiddenView(): Promise<void> {
     if (privacy.locked) return;
     this.hiddenView = nextHiddenView(this.hiddenView);
