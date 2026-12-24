@@ -96,3 +96,15 @@ export function moveItem(list: readonly string[], index: number, delta: number):
   next.splice(target, 0, item);
   return next;
 }
+
+/**
+ * Split the bar's destinations around its fixed center button.
+ *
+ * The button always sits between the two groups, in the reader's own order: the left group takes
+ * the first half (rounded up), the right keeps the rest. Neither side is ever re-ordered, and the
+ * split is a policy with no DOM in it so the bar can draw it and a test can pin it.
+ */
+export function splitAroundCenter<T>(items: readonly T[]): { left: T[]; right: T[] } {
+  const left = items.slice(0, Math.ceil(items.length / 2));
+  return { left, right: items.slice(left.length) };
+}

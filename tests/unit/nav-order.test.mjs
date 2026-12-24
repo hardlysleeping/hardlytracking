@@ -9,6 +9,7 @@ import {
   completeOrder,
   toggleItem,
   moveItem,
+  splitAroundCenter,
 } from "../../src/lib/nav-order.ts";
 
 test("the shipped defaults name every destination, once", () => {
@@ -104,4 +105,19 @@ test("an out-of-range index or a zero delta leaves the order alone", () => {
   assert.deepEqual(moveItem(list, 9, -1), list);
   assert.deepEqual(moveItem(list, 0, 0), list);
   assert.deepEqual(moveItem([], 0, 1), []);
+});
+
+test("a bar splits around the fixed center seat in reader order", () => {
+  assert.deepEqual(splitAroundCenter([]), { left: [], right: [] });
+  assert.deepEqual(splitAroundCenter(["a"]), { left: ["a"], right: [] });
+  assert.deepEqual(splitAroundCenter(["a", "b"]), { left: ["a"], right: ["b"] });
+  assert.deepEqual(splitAroundCenter(["a", "b", "c"]), { left: ["a", "b"], right: ["c"] });
+  assert.deepEqual(splitAroundCenter(["a", "b", "c", "d"]), { left: ["a", "b"], right: ["c", "d"] });
+  assert.deepEqual(splitAroundCenter(DEFAULT_BOTTOM_NAV), {
+    left: ["library", "history", "search"],
+    right: ["browse", "more"],
+  });
+  const list = ["a", "b", "c"];
+  splitAroundCenter(list);
+  assert.deepEqual(list, ["a", "b", "c"], "the input is not mutated");
 });
