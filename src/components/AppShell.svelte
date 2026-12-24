@@ -163,6 +163,12 @@
    */
   const device = $derived(deviceClass(viewport.width, viewport.height));
 
+  // `collectionsOpen` outlives the phone branch; a resize into the rail or sidebar must not leave
+  // the next phone layout remounting an already-open sheet nobody tapped.
+  $effect(() => {
+    if (device !== "phone") collectionsOpen = false;
+  });
+
   /**
    * The navigation, in the reader's order — the bar, the rail and the sidebar all draw this.
    *

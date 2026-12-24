@@ -205,7 +205,7 @@
     position: absolute;
     left: 50%;
     top: 50%;
-    width: 52px;
+    width: min(52px, 100%);
     height: 34px;
     border-radius: var(--r-pill);
     background: var(--accent);
@@ -262,5 +262,32 @@
 
   .center:active {
     transform: scale(0.94);
+  }
+
+  /*
+   * A 320 px phone leaves each half-track only ~116 px once the 48 px center and the floating
+   * insets are paid for, which would squeeze the three-destination side under the 44 px target.
+   * Below 360 px the bar goes nearly edge to edge, drops its padding/gaps, and the center seat
+   * shrinks from 48 to 44 px while staying dead center — every destination is 44 px again.
+   */
+  @media (max-width: 360px) {
+    .bar.floating {
+      left: calc(2px + var(--safe-l));
+      right: calc(2px + var(--safe-r));
+    }
+
+    .bar {
+      padding: 2px;
+      gap: 0;
+    }
+
+    .group {
+      gap: 0;
+    }
+
+    .center {
+      width: 44px;
+      height: 44px;
+    }
   }
 </style>
