@@ -248,7 +248,7 @@ import { sourceMarks } from "./state/source-marks.svelte";
 {:else if route.name === "read" && route.id !== null && route.chapterId !== null}
   <ReaderGate seriesId={route.id} chapterId={route.chapterId} />
 {:else}
-  <AppShell {active} routeKey={`${route.name}:${route.id ?? ""}:${route.chapterId ?? ""}`}>
+  <AppShell {active} routeName={route.name} routeKey={`${route.name}:${route.id ?? ""}:${route.chapterId ?? ""}`}>
     {#if notices.current !== null}
       <!--
         An overlay, not a bar in the layout: a notice used to push the header and the page down and

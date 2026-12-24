@@ -8,6 +8,7 @@
    */
   import type { Snippet } from "svelte";
   import { DESTINATIONS, type Destination } from "../lib/destinations";
+  import { SIDEBAR_PATH, sidebarCollections } from "../lib/categories";
   import { viewport } from "../lib/layout.svelte";
   import { deviceClass, railWidth } from "../lib/layout-modes";
   import { go } from "../lib/nav";
@@ -15,10 +16,13 @@
   import { rememberScroll, scrollFor } from "../lib/scroll-memory";
   import { isWebKitShell } from "../lib/shell-scroll";
   import { detectPlatform } from "../lib/webview";
+  import { categories } from "../state/categories.svelte";
+  import { privacy } from "../state/privacy.svelte";
+  import { libraryMemory } from "../state/libraryview.svelte";
   import { settings } from "../state/settings.svelte";
   import BottomBar from "./BottomBar.svelte";
 
-  let { active, routeKey = "", children }: { active: string; routeKey?: string; children: Snippet } = $props();
+  let { active, routeName = "", routeKey = "", children }: { active: string; routeName?: string; routeKey?: string; children: Snippet } = $props();
 
   /** The scroller. Bound so the shell can decide whether this screen needs one at all. */
   let frame = $state<HTMLElement | null>(null);
@@ -182,6 +186,15 @@
    */
   const paneSwap = $derived(active === "library");
 
+  /** Collections pinned to the sidebar/rail, already filtered for the curtain and hidden shelves. */
+  const collections = $derived(sidebarCollections(categories.items, privacy.locked));
+
+  function openCollection(id: string): void {
+    libraryMemory.collection = id;
+    settings.set("libraryCollection", id);
+    go("/library");
+  }
+
   /**
    * The nav column's width, from the same module the library's layout comes from.
    *
@@ -221,6 +234,26 @@
           <span class="name" aria-hidden="true">{destination.label}</span>
         </button>
       {/each}
+      {#if collections.length > 0}
+        <div class="navgroup" role="group" aria-label="Collections">
+          <span class="glabel" aria-hidden="true">Collections</span>
+          {#each collections as category (category.id)}
+            {@const current = routeName === "library" && libraryMemory.collection === category.id}
+            <button
+              class="item collection-item"
+              class:on={current}
+              aria-current={current ? "page" : undefined}
+              aria-label={category.name}
+              title={category.name}
+              onclick={() => openCollection(category.id)}
+            >
+              <svg class="glyph" viewBox="0 0 24 24" aria-hidden="true"><path d={SIDEBAR_PATH} /></svg>
+              <span class="initial" aria-hidden="true">{category.name.trim().slice(0, 1).toUpperCase()}</span>
+              <span class="name" aria-hidden="true">{category.name}</span>
+            </button>
+          {/each}
+        </div>
+      {/if}
       {#if paneSwap}
         <div class="panemenu" role="group" aria-label="Library panes">
           <span class="plabel" aria-hidden="true">Panes</span>
@@ -569,6 +602,45 @@
     color: var(--text-3);
   }
 
+
+  /* Sidebar-pinned collections sit under the destinations, separated by a rule. */
+  .navgroup {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    margin-top: var(--s2);
+    padding-top: var(--s2);
+    border-top: 1px solid var(--line);
+  }
+  .glabel { display: none; }
+  .collection-item .glyph { display: none; }
+  .collection-item .initial {
+    display: grid;
+    place-items: center;
+    width: 22px;
+    height: 22px;
+    flex: none;
+    font-size: var(--t-sm);
+    font-weight: 650;
+    color: currentColor;
+  }
+  .rail.side .collection-item .initial { display: none; }
+  .rail.side .collection-item .glyph { display: block; }
+  .rail.side .glabel {
+    display: block;
+    padding: 0 var(--s3) var(--s1);
+    font-size: var(--t-xs);
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: var(--text-3);
+  }
+  .collection-item .name { display: none; }
+  .rail.side .collection-item .name {
+    display: block;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
 
   /* Visible only while focused: a skip link that shows all the time is chrome
      the reader did not ask for. */
