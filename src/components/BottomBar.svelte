@@ -9,25 +9,50 @@
    *
    * `onpick` decides which of the two it is. Without one it draws the same buttons, inert, with no
    * page marked current — a picture, not a control.
+   *
+   * The center seat is fixed, not configurable: the configured destinations split around it in the
+   * reader's order, and it opens the pinned-collections drawer rather than being a destination.
    */
   import { flip } from "svelte/animate";
   import type { Destination } from "../lib/destinations";
+  import { SIDEBAR_PATH } from "../lib/categories";
+  import { splitAroundCenter } from "../lib/nav-order";
 
   let {
     items,
     active = null,
     onpick = null,
+    oncollections = null,
+    collectionsOpen = false,
     /** The real bar floats over the page; the preview sits inside the settings frame. */
     floating = false,
   }: {
     items: readonly Destination[];
     active?: string | null;
     onpick?: ((destination: Destination) => void) | null;
+    oncollections?: (() => void) | null;
+    collectionsOpen?: boolean;
     floating?: boolean;
   } = $props();
 
   const live = $derived(onpick !== null);
+  const groups = $derived(splitAroundCenter(items));
 </script>
+
+{#snippet seat(destination: Destination)}
+  <button
+    class="item"
+    class:on={live && active === destination.id}
+    aria-current={live && active === destination.id ? "page" : undefined}
+    aria-label={destination.label}
+    title={destination.label}
+    tabindex={live ? undefined : -1}
+    onclick={() => onpick?.(destination)}
+    animate:flip={{ duration: 180 }}
+  >
+    <svg viewBox="0 0 24 24" aria-hidden="true"><path d={destination.icon} /></svg>
+  </button>
+{/snippet}
 
 <!--
   `inert` rather than `aria-hidden`: the preview's buttons must not be reachable by tab or by a
@@ -41,25 +66,33 @@
   inert={!live}
   data-preview={live ? undefined : "true"}
 >
-  {#each items as destination (destination.id)}
-    <button
-      class="item"
-      class:on={live && active === destination.id}
-      aria-current={live && active === destination.id ? "page" : undefined}
-      aria-label={destination.label}
-      title={destination.label}
-      tabindex={live ? undefined : -1}
-      onclick={() => onpick?.(destination)}
-      animate:flip={{ duration: 180 }}
-    >
-      <svg viewBox="0 0 24 24" aria-hidden="true"><path d={destination.icon} /></svg>
-    </button>
-  {/each}
+  <div class="group">
+    {#each groups.left as destination (destination.id)}
+      {@render seat(destination)}
+    {/each}
+  </div>
+  <button
+    class="center"
+    aria-label="Pinned collections"
+    title="Pinned collections"
+    aria-haspopup="dialog"
+    aria-expanded={live ? collectionsOpen : undefined}
+    tabindex={live ? undefined : -1}
+    onclick={() => oncollections?.()}
+  >
+    <svg viewBox="0 0 24 24" aria-hidden="true"><path d={SIDEBAR_PATH} /></svg>
+  </button>
+  <div class="group">
+    {#each groups.right as destination (destination.id)}
+      {@render seat(destination)}
+    {/each}
+  </div>
 </nav>
 
 <style>
   .bar {
-    display: flex;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
     align-items: center;
     box-sizing: border-box;
     height: 56px;
@@ -70,7 +103,14 @@
     background: color-mix(in srgb, var(--surface) 88%, transparent);
     -webkit-backdrop-filter: blur(14px);
     backdrop-filter: blur(14px);
+  }
+
+  .group {
+    display: flex;
+    align-items: center;
     justify-content: space-around;
+    gap: 2px;
+    min-width: 0;
   }
 
   /* Over the page, not inside it: this is the app's own bottom menu. */
@@ -167,5 +207,53 @@
 
   .item.on:hover {
     color: #fff;
+  }
+
+  /*
+   * The fixed center seat. It is larger and carries the accent so it reads as the way into the
+   * pinned shelves without becoming a floating action button or taking the bar's height.
+   */
+  .center {
+    all: unset;
+    box-sizing: border-box;
+    cursor: pointer;
+    display: grid;
+    place-items: center;
+    width: 48px;
+    height: 48px;
+    border-radius: var(--r-pill);
+    color: var(--accent);
+    background: color-mix(in srgb, var(--accent) 14%, var(--surface-2));
+    border: 1px solid color-mix(in srgb, var(--accent) 60%, var(--line-strong));
+    box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 18%, transparent);
+    transition:
+      border-color var(--dur),
+      background var(--dur),
+      color var(--dur),
+      transform var(--dur);
+    position: relative;
+  }
+
+  .center svg {
+    width: 22px;
+    height: 22px;
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 1.8;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+  }
+
+  .bar:not([data-preview]) .center:hover {
+    border-color: var(--accent);
+    background: color-mix(in srgb, var(--accent) 22%, var(--surface-2));
+  }
+
+  .bar[data-preview] .center {
+    cursor: default;
+  }
+
+  .center:active {
+    transform: scale(0.94);
   }
 </style>

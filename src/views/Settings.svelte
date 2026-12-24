@@ -376,7 +376,7 @@ import AiPanel from "../components/AiPanel.svelte";
         same tap that changed the list, so an arrow reads as a move rather than as a setting.
       -->
       <div class="navpreview">
-        <span class="pvlabel">Preview — the phone's bottom menu</span>
+        <span class="pvlabel">Preview — the phone's bottom menu · the center button is fixed</span>
         <div class="pvscreen">
           <BottomBar items={previewItems} />
         </div>

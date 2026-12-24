@@ -4,9 +4,28 @@ import { readFileSync } from "node:fs";
 
 const shell = readFileSync(new URL("../../src/components/AppShell.svelte", import.meta.url), "utf8");
 const app = readFileSync(new URL("../../src/App.svelte", import.meta.url), "utf8");
+const bottomBar = readFileSync(new URL("../../src/components/BottomBar.svelte", import.meta.url), "utf8");
+const settings = readFileSync(new URL("../../src/views/Settings.svelte", import.meta.url), "utf8");
 
 test("sidebar collection highlight follows the shell destination, including library subroutes", () => {
   assert.match(shell, /@const current = active === "library" && libraryMemory\.collection === category\.id/);
   assert.doesNotMatch(shell, /\brouteName\b/, "the shell no longer needs a route-name prop for collections");
   assert.doesNotMatch(app, /<AppShell[^>]*\brouteName=/);
+});
+
+test("the phone bar puts a fixed center button between its destination groups", () => {
+  assert.match(bottomBar, /from "\.\.\/lib\/nav-order"/);
+  assert.match(bottomBar, /\bsplitAroundCenter\b/);
+  assert.match(bottomBar, /import \{[^}]*SIDEBAR_PATH[^}]*\} from "\.\.\/lib\/categories"/);
+  assert.match(bottomBar, /grid-template-columns:\s*minmax\(0,\s*1fr\)\s+auto\s+minmax\(0,\s*1fr\)/);
+  assert.match(bottomBar, /aria-label="Pinned collections"/);
+  assert.match(bottomBar, /aria-haspopup="dialog"/);
+  assert.match(bottomBar, /aria-expanded=\{live \? collectionsOpen : undefined\}/);
+  assert.match(bottomBar, /oncollections/);
+  assert.match(bottomBar, /\.center:active\s*\{\s*transform:\s*scale\(0\.94\)/);
+});
+
+test("the settings preview draws the real bar and says the center button is fixed", () => {
+  assert.match(settings, /<BottomBar items=\{previewItems\} \/>/);
+  assert.match(settings, /center button is fixed/i);
 });
