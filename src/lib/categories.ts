@@ -46,6 +46,9 @@ export const PIN_WORDS = { count: "Pinned", add: "Pin", remove: "Unpin" } as con
 /** The pin glyph: a stroke-only marker, so it takes the tone without a fill. */
 export const MARKER_PATH = "M9 3h6l-1 6 4 4H6l4-4-1-6zM12 13v8";
 
+/** A sidebar panel glyph, stroked like the other rail marks. */
+export const SIDEBAR_PATH = "M4 5h16v14H4zM9 5v14";
+
 /**
  * The eye, three states in one glyph.
  *
@@ -108,6 +111,10 @@ export interface Category {
    * Optional so a row written before the tab row existed reads as "not pinned".
    */
   tabPinned?: boolean;
+  /**
+   * The sidebar mark: a local display pin independent of `pinned` and `tabPinned`.
+   */
+  sidebarPinned?: boolean;
 }
 
 export interface Categorised {
@@ -135,6 +142,7 @@ export function normaliseCategories(raw: unknown): Category[] {
       pinned: e.pinned === true,
       // The tab pin survives a read; a row without it is simply not pinned to the tab row.
       ...(e.tabPinned === true ? { tabPinned: true } : {}),
+      ...(e.sidebarPinned === true ? { sidebarPinned: true } : {}),
     });
   }
   return out.sort((a, b) => a.order - b.order);
@@ -147,6 +155,17 @@ export function normaliseCategories(raw: unknown): Category[] {
 export function orderedCategories(categories: Category[]): Category[] {
   const byOrder = [...categories].sort((a, b) => a.order - b.order);
   return [...byOrder.filter((c) => c.pinned), ...byOrder.filter((c) => !c.pinned)];
+}
+
+/**
+ * Collections that appear in the shell sidebar/rail: sidebar-pinned and visible, in the
+ * reader's own category order. The privacy curtain hides all of them.
+ */
+export function sidebarCollections(categories: Category[], locked = false): Category[] {
+  if (locked) return [];
+  return categories
+    .filter((category) => category.sidebarPinned === true && !category.hidden)
+    .sort((a, b) => a.order - b.order || a.name.localeCompare(b.name));
 }
 
 /**

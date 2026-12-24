@@ -12,6 +12,7 @@ import {
   nextPinView,
   normaliseCategories,
   orderedCategories,
+  sidebarCollections,
   viewSummary,
   visibleCategories,
 } from "../../src/lib/categories.ts";
@@ -160,4 +161,26 @@ test("normaliseCategories drops broken rows and keeps order", () => {
 test("the summary line is words, not bare numbers", () => {
   assert.equal(viewSummary("hidden", "all", 2, 1), "Hidden 2 · Pinned 1");
   assert.equal(viewSummary("only", "without", 2, 1), "Only 2 · Without pinned 1");
+});
+
+test("sidebar collections include only sidebar-pinned, visible shelves in category order", () => {
+  const list = [
+    { id: "c1", name: "Reading", order: 0, hidden: false, pinned: false, sidebarPinned: true },
+    { id: "c2", name: "Hidden queue", order: 1, hidden: true, pinned: false, sidebarPinned: true },
+    { id: "c3", name: "Favorites", order: 2, hidden: false, pinned: true, sidebarPinned: true },
+    { id: "c4", name: "Tab only", order: 3, hidden: false, pinned: true, tabPinned: true },
+    { id: "c5", name: "Plain", order: 4, hidden: false, pinned: false },
+  ];
+  assert.deepEqual(sidebarCollections(list).map((c) => c.id), ["c1", "c3"]);
+  assert.deepEqual(sidebarCollections(list, true), []);
+});
+
+test("normaliseCategories preserves the sidebar mark and drops false or broken values", () => {
+  const raw = [
+    { id: "a", name: "Queue", order: 0, sidebarPinned: true },
+    { id: "b", name: "Not marked", order: 1, sidebarPinned: false },
+    { id: "c", name: "Broken", order: 2, sidebarPinned: "yes" },
+  ];
+  const out = normaliseCategories(raw);
+  assert.deepEqual(out.map((c) => [c.id, c.sidebarPinned]), [["a", true], ["b", undefined], ["c", undefined]]);
 });
