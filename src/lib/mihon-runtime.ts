@@ -131,7 +131,19 @@ async function loadNativePlugin(): Promise<MihonRuntimePlugin | null> {
   // waited out the ten-second load deadline for a bridge that was in the page all along. A shell
   // that has a bridge but no `MihonRuntime` in it answers `null`, which the caller reports as
   // "no registered on-device runtime" instead of waiting for anything.
-  return nativePlugin<MihonRuntimePlugin>("MihonRuntime");
+  const plugin = nativePlugin<MihonRuntimePlugin>("MihonRuntime");
+  if (plugin === null) return null;
+  // A Capacitor plugin is a proxy that turns *every* property access into a native call — `.then`
+  // included. Leaving this function as an `async` that returns the proxy made the promise
+  // resolution procedure read `.then` on it, which rejected with
+  // `"MihonRuntime.then()" is not implemented on android` and left the Android shell with no
+  // runtime at all. A plain object with the four methods keeps the proxy one call deep.
+  return {
+    start: (options) => plugin.start(options),
+    status: () => plugin.status(),
+    pause: () => plugin.pause(),
+    stop: () => plugin.stop(),
+  };
 }
 
 /**

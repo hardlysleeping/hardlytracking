@@ -110,9 +110,10 @@ extension APKs run on the machine with nothing else to install. Builds come from
 Phones get the same web app in a native shell: `HardlyTracking_<version>_unsigned.ipa` for iPhone
 (unsigned — Sideloadly or AltStore re-signs it with your own Apple ID) and
 `HardlyTracking_<version>_android.apk` for Android. The APK is **signed and installs as it is**; it is
-one universal build, minSdk 23. On a phone there is no embedded extension host yet, so it pairs with a
-PC running HardlyTracking (Settings → Phone access) the way the iPhone build does, and the built-in
-Internet Archive source works on its own.
+one universal build, minSdk 24. Each phone runs its own extension host: the iPhone embeds a JVM with
+M-Extension-Server, and Android runs Mihon/Komikku extension APKs natively with ART (the loader is a
+port of Mihon's — `docs/android.md`). Pairing with a PC (Settings → Phone access) still works and is
+not required, and the built-in Internet Archive source works on its own.
 
 Releases are assembled by CI from a tag: `desktop.yml` publishes the installers, `android-apk.yml`
 builds and attaches the signed APK, and the IPA is attached by hand, because that workflow is

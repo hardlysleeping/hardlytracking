@@ -1,4 +1,5 @@
 apply plugin: 'com.android.application'
+apply plugin: 'kotlin-android'
 
 // The APK's version comes from package.json, the same file the desktop installers and the IPA read,
 // so a phone build can never claim a version the app inside it does not carry. Android will not
@@ -56,7 +57,11 @@ android {
     // resource merger, and neither copy is read at runtime.
     packagingOptions {
         resources {
-            excludes += ['META-INF/versions/9/OSGI-INF/MANIFEST.MF']
+            excludes += [
+                'META-INF/versions/9/OSGI-INF/MANIFEST.MF',
+                'META-INF/AL2.0',
+                'META-INF/LGPL2.1',
+            ]
         }
     }
     buildTypes {
@@ -99,17 +104,28 @@ dependencies {
     // carry is its dependencies — the API interfaces it implements and the http/html stack it calls.
     // Those are compileOnly for an extension and must exist in the host app, exactly as they do in
     // Mihon/Komikku.
-    // A build of the API that compiles against SDK 36, not the newest (`42255ee5fa` wants 37, and
-    // AGP 8.7.2 tops out at 36). The interfaces are the same; move up when AGP moves up.
-    implementation 'com.github.keiyoushi:extensions-lib:c65161992c'
+    // The real host implementations of the API (eu.kanade.tachiyomi.*, 1.6 ABI) are Kotlin source
+    // in src/main/kotlin, adapted from Mihon/keiyoushi/Suwayomi — the published extensions-lib jar
+    // only carries `throw Exception("Stub!")` bodies. What the host still needs is the shared
+    // dependencies those classes were written against:
+    //  - injekt: extensions resolve Application/Context/NetworkHelper through `Injekt.get()`;
+    //  - kotlinx-serialization-json: SManga/SChapter carry `memo: JsonObject` and extensions
+    //    deserialize API responses with its Json;
+    //  - kotlinx-coroutines: the 1.6 API is suspend-based, and the host bridges it with runBlocking;
+    //  - androidx.preference: ConfigurableSource builds a real PreferenceScreen.
+    implementation 'com.github.mihonapp:injekt:91edab2317'
+    implementation 'org.jetbrains.kotlinx:kotlinx-coroutines-core:1.10.1'
+    implementation 'org.jetbrains.kotlinx:kotlinx-serialization-json:1.8.0'
+    implementation 'androidx.preference:preference:1.2.1'
     implementation 'com.squareup.okhttp3:okhttp:5.4.0'
     implementation 'com.squareup.okhttp3:okhttp-brotli:5.4.0'
+    // 1.6 extensions build their client with OkHttp's CompressionInterceptor (brotli + gzip +
+    // zstd). OkHttp core and okhttp-brotli are above; okhttp3.zstd.Zstd is in this artifact.
+    implementation 'com.squareup.okhttp3:okhttp-zstd:5.4.0'
     implementation 'org.jsoup:jsoup:1.22.2'
     // The folder picker walks an ACTION_OPEN_DOCUMENT_TREE with DocumentFile.
     implementation 'androidx.documentfile:documentfile:1.1.0'
     implementation 'io.reactivex:rxjava:1.3.8'
-    // injekt comes in with extensions-lib (com.github.mihonapp:injekt). A second copy is a
-    // duplicate class and an InjektModule registry that disagrees with the extension's.
 }
 
 apply from: 'capacitor.build.gradle'

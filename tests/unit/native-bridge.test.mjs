@@ -85,3 +85,30 @@ test("a shell without the plugin says so at once instead of waiting out a deadli
   assert.equal(result.baseUrl, null);
   assert.equal(result.error, "This build has no registered on-device extension runtime plugin.");
 });
+
+test("a Capacitor plugin proxy is not resolved as a thenable", async () => {
+  // A real Capacitor plugin is a proxy that answers every property access with a native call,
+  // `.then` included. Returning that proxy out of the async loader made the engine read `.then`
+  // and reject with `"MihonRuntime.then()" is not implemented on android`. This plugin throws on
+  // any `.then` read, which is exactly what the proxy did.
+  const proxy = {
+    async start({ port }) {
+      return { port };
+    },
+    async status() {
+      return { running: true, port: 8747 };
+    },
+    async pause() {},
+    async stop() {},
+  };
+  Object.defineProperty(proxy, "then", {
+    get() {
+      throw new Error('"MihonRuntime.then()" is not implemented on android');
+    },
+  });
+  const base = await withBridge(
+    { isNativePlatform: () => true, registerPlugin: () => proxy },
+    () => startNativeRuntime(NATIVE_RUNTIME_PORT),
+  );
+  assert.equal(base, "http://127.0.0.1:8747");
+});

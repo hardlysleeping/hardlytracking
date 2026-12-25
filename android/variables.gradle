@@ -1,5 +1,12 @@
 ext {
-    minSdkVersion = 23
+    // 24, not 23: extension APKs are compiled against Kotlin interfaces that carry default
+    // implementations (source-api's suspend defaults, kotlinx.serialization's generated
+    // serializer interface). Below API 24 D8 desugars interface default methods by copying them
+    // into the classes of the app's own dex only, so an extension's class that inherits a default
+    // throws AbstractMethodError at runtime (measured: GeneratedSerializer.typeParametersSerializers,
+    // MangaDex 1.6 popular list). API 24+ keeps the defaults on the interface and extension dex
+    // classes inherit them as compiled.
+    minSdkVersion = 24
     // 36, not 35: the extension API this shell now carries (via `extensions-lib`) and okhttp 5 are
     // compiled against 36, and AGP refuses a dependency built for a newer platform.
     compileSdkVersion = 36
