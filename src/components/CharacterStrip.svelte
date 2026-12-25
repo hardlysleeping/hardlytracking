@@ -18,8 +18,12 @@
     error?: string | null;
     /** True once this title has been looked up and answered — that is what makes "none" an answer. */
     searched?: boolean;
+    /** Runs the AI research for this title. The button is only drawn when a caller passes it. */
+    onresearch?: () => void;
+    /** A research request is in flight: the button is disabled and says so. */
+    researching?: boolean;
   }
-  let { characters = [], loading = false, error = null, searched = false }: Props = $props();
+  let { characters = [], loading = false, error = null, searched = false, onresearch, researching = false }: Props = $props();
 
   const state = $derived(stripState({ characters, loading, error, searched }));
   /** A failure can arrive while an earlier answer is still on screen: say so under the row, never instead of it. */
@@ -30,6 +34,11 @@
   <header>
     <h2>Characters</h2>
     {#if state.kind === "ready"}<span class="count">{state.cards.length}</span>{/if}
+    {#if onresearch}
+      <button class="act btn ghost small" disabled={researching} onclick={onresearch}>
+        {researching ? "Researching…" : state.kind === "ready" ? "Refresh characters" : "Research characters"}
+      </button>
+    {/if}
   </header>
 
   {#if state.kind === "loading"}
@@ -86,6 +95,11 @@
   .count {
     font-size: var(--t-xs);
     color: var(--text-3);
+  }
+
+  .act {
+    margin-left: auto;
+    flex: 0 0 auto;
   }
 
   .line {

@@ -171,5 +171,9 @@ test("the pane paints what it has before it asks the source", () => {
 });
 
 test("a torn-down pane stops its own work", () => {
-  assert.match(series, /\$effect\(\(\) => \{\s*void load\(seriesId\);[\s\S]*?return \(\) => \{\s*loadGeneration \+= 1;\s*\};/, "nothing invalidates an in-flight load when the pane goes away");
+  assert.match(
+    series,
+    /\$effect\(\(\) => \{\s*void load\(seriesId\);[\s\S]*?return \(\) => \{\s*loadGeneration \+= 1;\s*(?:researchAbort\?\.abort\(\);\s*researchAbort = null;\s*)?\};/,
+    "nothing invalidates an in-flight load when the pane goes away",
+  );
 });

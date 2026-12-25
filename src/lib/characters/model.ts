@@ -135,15 +135,17 @@ export function secretKey(value: string | undefined): string {
 /**
  * The identity key of a character — the store's primary key for a newly seen character.
  *
- * `character:<publisher>|<universe>|<hero>`, every part folded, missing parts left empty
- * (`character:marvel|616|spider man`). It is derived from the three fields that name a character;
- * secret identity is deliberately not in the key but participates in matching below, so a source
- * that omits the civilian name still finds the same hero.
+ * `character:<publisher>|<universe>|<hero>|<secret identity>`, every part folded, missing parts
+ * left empty (`character:marvel|616|spider man|` when the civilian name is unknown). All four
+ * fields the character is known by are in the key, so two people who share a codename on the
+ * same Earth — Peter Parker and Miles Morales are both "Spider-Man" on Earth-616 — are two
+ * characters rather than one, and the same character reached through another source or title
+ * keys the same way.
  */
-export function characterKey(input: Pick<CharacterDraft, "heroName" | "publisher" | "universe">): string {
+export function characterKey(input: Pick<CharacterDraft, "heroName" | "publisher" | "universe" | "secretIdentity">): string {
   const hero = foldText(input.heroName);
   if (hero === "") throw new Error("a character needs a hero name");
-  return `character:${publisherKey(input.publisher)}|${universeKey(input.universe)}|${hero}`;
+  return `character:${publisherKey(input.publisher)}|${universeKey(input.universe)}|${hero}|${secretKey(input.secretIdentity)}`;
 }
 
 /** Trim a display field and collapse runs of whitespace; a non-string is empty. */
@@ -211,12 +213,18 @@ function compatibleField(a: string, b: string): boolean {
  * 1. the hero names fold equal, or
  * 2. both carry a secret identity and those fold equal — two hero spellings or aliases of one
  *    person ("Spider-Man" / "The Amazing Spider-Man" both Peter Parker) are one character.
+ *
+ * Two known, different civilian names are never one person, even when the codename is shared:
+ * Peter Parker and Miles Morales are both "Spider-Man" on Earth-616. The same goes for a hero
+ * name that disagrees when no secret identity agrees: two different codenames are not one
+ * character through an unknown field alone.
  */
 export function namesSameCharacter(existing: CharacterDraft, incoming: CharacterDraft): boolean {
   const heroExisting = foldText(existing.heroName);
   const heroIncoming = foldText(incoming.heroName);
   const secretExisting = secretKey(existing.secretIdentity);
   const secretIncoming = secretKey(incoming.secretIdentity);
+  if (secretExisting !== "" && secretIncoming !== "" && secretExisting !== secretIncoming) return false;
   const byHero = heroExisting !== "" && heroExisting === heroIncoming;
   const bySecret = secretExisting !== "" && secretExisting === secretIncoming;
   if (!byHero && !bySecret) return false;

@@ -173,7 +173,7 @@ export function imageSrc(page: Page): string {
   return withToken(apiUrl(`/api/img?url=${encodeURIComponent(page.url)}&h=${encoded}`));
 }
 
-function base64url(text: string): string {
+export function base64url(text: string): string {
   // `btoa` is Latin-1; a header value can be anything, so go through UTF-8 first.
   const bytes = new TextEncoder().encode(text);
   let binary = "";

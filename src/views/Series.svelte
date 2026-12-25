@@ -21,6 +21,8 @@
   import TrackerCard from "../components/TrackerCard.svelte";
   import CharacterStrip from "../components/CharacterStrip.svelte";
   import { loadSeriesCharacters, type SeriesCharacters } from "../lib/characters/title";
+  import { CharacterStore } from "../lib/characters/store";
+  import { researchCharactersForTitle } from "../lib/characters/researchAi";
   import { highestReadChapter } from "../lib/trackers/local";
   import { copyText } from "../lib/clipboard";
   import { go, pathTo } from "../lib/nav";
@@ -49,6 +51,12 @@
   /** The characters recorded for this title, read on its own so the strip never blocks the chapters. */
   let titleCharacters = $state<SeriesCharacters>({ entries: [] });
   let charactersLoading = $state(true);
+  /** The reader pressed Research characters: the strip's button is disabled and says so. */
+  let researching = $state(false);
+  /** Why research did not finish (no key, provider error, unreadable answer), under the strip. */
+  let researchError = $state<string | null>(null);
+  /** The in-flight research call, cancelled when the reader leaves or asks again. */
+  let researchAbort: AbortController | null = null;
 
   let query = $state("");
   let onlyUnread = $state(false);
@@ -71,6 +79,8 @@
     // dropped instead of writing into a screen nobody is looking at.
     return () => {
       loadGeneration += 1;
+      researchAbort?.abort();
+      researchAbort = null;
     };
   });
 
@@ -88,6 +98,10 @@
     position = null;
     titleCharacters = { entries: [] };
     charactersLoading = true;
+    researchError = null;
+    researchAbort?.abort();
+    researchAbort = null;
+    researching = false;
     void loadCharacters(id, generation);
     try {
       // Render persisted content before asking any source. A runtime starting in the background
@@ -152,6 +166,46 @@
     if (generation !== loadGeneration || id !== seriesId) return;
     titleCharacters = result;
     charactersLoading = false;
+  }
+
+  /**
+   * The reader pressed Research characters: one explicit AI call with their own provider key
+   * (Settings → AI), keep the answered characters in the global database, download each
+   * missing portrait once and tag this title with the cast. Never called on load or a timer.
+   */
+  async function researchCharacters(): Promise<void> {
+    if (researching || series === null) return;
+    const profile = library.profile;
+    if (profile === null) return;
+    const target = series;
+    const id = seriesId;
+    const generation = loadGeneration;
+    const controller = new AbortController();
+    researchAbort?.abort();
+    researchAbort = controller;
+    researching = true;
+    researchError = null;
+    const kind = target.provider === "archive" ? "comic issue or collected archive" : "comic series";
+    try {
+      const store = new CharacterStore(profile.store.database);
+      await researchCharactersForTitle(
+        {
+          title: target.title,
+          kind,
+          ...(target.author === undefined || target.author === "" ? {} : { creator: target.author }),
+        },
+        store,
+        { seriesId: id, signal: controller.signal },
+      );
+      if (generation !== loadGeneration || id !== seriesId) return;
+      await loadCharacters(id, generation);
+    } catch (problem) {
+      if (generation !== loadGeneration || id !== seriesId || controller.signal.aborted) return;
+      researchError = problem instanceof Error ? problem.message : String(problem);
+    } finally {
+      if (researchAbort === controller) researchAbort = null;
+      if (generation === loadGeneration && id === seriesId) researching = false;
+    }
   }
 
   const shown = $derived.by(() => {
@@ -452,7 +506,9 @@
     <CharacterStrip
       characters={titleCharacters.entries}
       loading={charactersLoading}
-      error={titleCharacters.error ?? null}
+      error={researchError ?? titleCharacters.error ?? null}
+      onresearch={() => void researchCharacters()}
+      {researching}
     />
 
     <section class="chapters">

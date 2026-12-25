@@ -89,13 +89,22 @@ test("publisher and earth spellings from real sources fold to one key", () => {
   assert.notEqual(universeKey("Earth-616"), universeKey("Earth-1610"));
 });
 
-test("the identity key is publisher, earth and hero — and needs a hero", () => {
+test("the identity key is publisher, earth, hero and secret identity — and needs a hero", () => {
   const key = characterKey({ heroName: "Spider-Man", publisher: "Marvel Comics", universe: "Earth-616" });
-  assert.equal(key, "character:marvel|616|spider man");
+  assert.equal(key, "character:marvel|616|spider man|");
   assert.equal(key, characterKey({ heroName: "Spider Man", publisher: "Marvel", universe: "616" }));
+  assert.equal(
+    characterKey({ heroName: "Spider-Man", publisher: "Marvel", universe: "Earth-616", secretIdentity: "Peter Parker" }),
+    "character:marvel|616|spider man|peter parker",
+  );
   assert.notEqual(key, characterKey({ heroName: "Spider-Man", publisher: "Marvel", universe: "Earth-1610" }));
   assert.notEqual(key, characterKey({ heroName: "Spider-Man", publisher: "DC", universe: "Earth-616" }));
-  assert.equal(characterKey({ heroName: "Spider-Man" }), "character:||spider man");
+  assert.equal(characterKey({ heroName: "Spider-Man" }), "character:||spider man|");
+  // Two people who share a codename on one Earth are two characters, not one.
+  assert.notEqual(
+    characterKey({ heroName: "Spider-Man", publisher: "Marvel", universe: "Earth-616", secretIdentity: "Peter Parker" }),
+    characterKey({ heroName: "Spider-Man", publisher: "Marvel", universe: "Earth-616", secretIdentity: "Miles Morales" }),
+  );
   assert.throws(() => characterKey({ heroName: "   " }), /hero name/);
 });
 
@@ -147,6 +156,11 @@ test("same character: hero folds equal, or secret identity folds equal, and publ
     false,
   );
   assert.equal(namesSameCharacter(existing, draft({ heroName: "Batman", secretIdentity: "Bruce Wayne" })), false);
+  // Two known, different civilian names are never one person, even with the same codename.
+  assert.equal(
+    namesSameCharacter(existing, draft({ heroName: "Spider-Man", secretIdentity: "Miles Morales" })),
+    false,
+  );
 });
 
 test("an exact identity key outranks a wildcard match, and a tie resolves deterministically", () => {
@@ -329,7 +343,7 @@ test("save creates by identity, then merges through another source's spelling", 
   const store = new CharacterStore(memoryDatabase());
   const first = await store.save(draft({ secretIdentity: undefined, universe: undefined, icon: icon() }), 100);
   assert.equal(first.created, true);
-  assert.equal(first.record.id, "character:marvel||spider man");
+  assert.equal(first.record.id, "character:marvel||spider man|");
   assert.equal(first.record.updatedAt, 100);
 
   // the same hero from another source: different earth spelling, filled fields, its own icon

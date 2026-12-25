@@ -39,17 +39,21 @@ apostrophes removed, everything else that is not a letter/digit becomes a space
 - Earth key: folded `universe` with parenthetical qualifiers removed and a leading `earth` dropped
   (`Earth-616`, `earth 616`, `616`, `Earth-616 (Main)` → `616`).
 
-`characterKey = character:<publisher>|<earth>|<hero>`, e.g. `character:marvel|616|spider man`
-(missing parts are empty: `character:marvel||spider man`).
+`characterKey = character:<publisher>|<earth>|<hero>|<secret>`, e.g.
+`character:marvel|616|spider man|peter parker` (missing parts are empty:
+`character:marvel|616|spider man|`, `character:||professor x|`). All four fields a character is
+known by are in the key, so two people who share a codename on one Earth — Peter Parker and
+Miles Morales are both `Spider-Man` on Earth-616 — are two characters, not one.
 
 ## Dedupe / merge rules
 
 Two drafts name the same character when:
 
-1. their hero keys fold equal **or** both carry a secret identity and those fold equal (aliases
+1. their hero keys fold equal, **or** both carry a secret identity and those fold equal (aliases
    such as `Spider-Man` / `The Amazing Spider-Man` for one Peter Parker), **and**
-2. publisher and earth keys are compatible — equal, or one side unknown. A known different
-   publisher or earth never merges.
+2. they do not carry two different known secret identities (those are two people who share a
+   codename), **and** publisher and earth keys are compatible — equal, or one side unknown. A
+   known different publisher or earth never merges.
 
 Lookup order: an exact `characterKey` hit first; otherwise the most specific candidate by shared
 non-empty fields (hero 2, secret identity 2, publisher 1, earth 1), ties going to the most recently
@@ -99,3 +103,39 @@ same rules, so a researched character and a packed one cannot fork.
   `titleCharacters`, `characterTags`, `series`) in a file are ignored with a note and never reach
   `characterTags`; an export never emits any of them.
 - Import summary: `{added, merged, unchanged, skipped, notes, total}`.
+
+## AI research and portraits
+
+`research.ts` is the question and the reading of the answer; `iconFetch.ts` is the portrait
+download; `researchStore.ts` is the one call that does both and keeps the result;
+`researchAi.ts` is the glue to the BYOK AI feature (`src/lib/ai/`).
+
+- **The AI call is the user's own (BYOK).** `researchTitleCharacters(ask, request)` takes an
+  `ask(prompt, options)` function — one text completion from the user's provider — and knows
+  nothing about providers, keys or transports. `researchAi.ts` builds that `ask` from `askAi`
+  (saved provider + model + key from Settings → AI; missing key or provider failure arrives as
+  a redacted `AiError` sentence) and exposes `researchCharactersForTitle(request, store, {
+  seriesId, provider, signal })`. The series page's **Research characters** button in the
+  character strip calls it; nothing calls it on load or on a timer.
+- **The answer is untrusted text.** It is parsed loosely (a code fence, a top-level array,
+  `hero` for `heroName`, a single object) but validated through `cleanDraft`; entries without
+  a name are dropped, non-http(s) icon links are dropped, duplicates are merged through
+  `findCharacterMatch`/`mergeCharacter`, and the list is capped (`limit`, default 24, ceiling
+  50). A bracketed civilian name in `hero` (`Spider-Man (Peter Parker)`) is split into hero +
+  secret identity so one person does not fork. An unreadable answer gets one explicit repair
+  prompt, then a `CharacterResearchError` — an explicit empty `characters` list is a valid
+  answer, never an error. Each result is `{...draft, key, iconUrls}`.
+- **Portraits** (`fetchCharacterIcon`) are tried in the order that costs least: direct through
+  the app's transport, then the app's own `/api/img` route with the image host's own origin as
+  Referer, then the next candidate URL (up to four; http(s) only, private/loopback hosts
+  refused). A no-local-server runtime skips the proxy. Bytes are accepted only when their magic
+  numbers say PNG/JPEG/GIF/WebP/AVIF/ICO and they are `<= MAX_ICON_BYTES` (512 KiB) — a declared
+  `image/png` is not proof and an SVG is refused. The blob is retyped to its sniffed MIME.
+  Nothing fetched is `null`, and the strip's initials tile is the no-image fallback.
+- **Reuse** (`researchAndKeepCharacters`) saves each character into `CharacterStore` first,
+  then downloads a portrait only when the matched record has no icon. A record with an icon is
+  never downloaded again — whichever title or source the character appears in this time — and
+  `mergeCharacter` keeps the local icon. When `seriesId` is given the title's character tags
+  are replaced with the result's character ids. A failed portrait is not an error: the record is
+  kept without one and the initials fallback stands in; a later run fills it once the record has
+  no icon.

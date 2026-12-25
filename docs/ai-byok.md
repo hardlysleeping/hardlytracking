@@ -80,9 +80,10 @@ What holds in every case:
   array and `parseTags` cleans it; the caller stores them in this app's own database. They are not
   part of any character export pack, because the same title at two sources rarely agrees on a
   vocabulary.
-- **Character research** builds on `askAi({ system, prompt, maxTokens })` — one explicit call, the
-  answer text back, every failure a typed `AiError` (`no-key`, `not-configured`, `cancelled`,
-  `network`, `http` with status, `malformed`).
+- **Character research** (`src/lib/characters/researchAi.ts`) builds on
+  `askAi({ system, prompt, maxTokens })` — one explicit call, the answer text back, every failure
+  a typed `AiError` (`no-key`, `not-configured`, `cancelled`, `network`, `http` with status,
+  `malformed`). The series page's Research characters button is its only caller.
 - **Test connection** (`testAiConnection`) sends one tiny request with the saved key and the
   chosen model so a mistake shows in Settings rather than inside a feature.
 
