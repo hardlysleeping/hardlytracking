@@ -19,6 +19,8 @@
   import Sheet from "../components/Sheet.svelte";
   import MigrateSheet from "../components/MigrateSheet.svelte";
   import TrackerCard from "../components/TrackerCard.svelte";
+  import CharacterStrip from "../components/CharacterStrip.svelte";
+  import { loadSeriesCharacters, type SeriesCharacters } from "../lib/characters/title";
   import { highestReadChapter } from "../lib/trackers/local";
   import { copyText } from "../lib/clipboard";
   import { go, pathTo } from "../lib/nav";
@@ -44,6 +46,9 @@
   let notice = $state<string | null>(null);
   let error = $state<string | null>(null);
   let position = $state<{ chapterId: string; page: number } | null>(null);
+  /** The characters recorded for this title, read on its own so the strip never blocks the chapters. */
+  let titleCharacters = $state<SeriesCharacters>({ entries: [] });
+  let charactersLoading = $state(true);
 
   let query = $state("");
   let onlyUnread = $state(false);
@@ -81,6 +86,9 @@
     chapters = [];
     saved = false;
     position = null;
+    titleCharacters = { entries: [] };
+    charactersLoading = true;
+    void loadCharacters(id, generation);
     try {
       // Render persisted content before asking any source. A runtime starting in the background
       // must not prevent opening a title or its downloaded chapters.
@@ -133,6 +141,17 @@
     } finally {
       if (current()) busy = false;
     }
+  }
+
+  /**
+   * The character row's own read, checked against the same generation as the rest of the page so
+   * an answer for a title the reader already left never lands on the next one.
+   */
+  async function loadCharacters(id: string, generation: number): Promise<void> {
+    const result = await loadSeriesCharacters(library.profile?.store, id);
+    if (generation !== loadGeneration || id !== seriesId) return;
+    titleCharacters = result;
+    charactersLoading = false;
   }
 
   const shown = $derived.by(() => {
@@ -428,6 +447,12 @@
       title={series.title}
       localChapter={highestRead}
       onchange={onlibrarychange}
+    />
+
+    <CharacterStrip
+      characters={titleCharacters.entries}
+      loading={charactersLoading}
+      error={titleCharacters.error ?? null}
     />
 
     <section class="chapters">
