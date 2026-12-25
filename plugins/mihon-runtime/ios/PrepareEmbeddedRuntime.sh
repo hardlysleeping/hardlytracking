@@ -6,7 +6,7 @@
 #
 # Three public artefacts are pinned by SHA-256 and verified before use:
 #
-#   MExtensionServer.jar      the server itself (MPL-2.0, M-Extension-Server, ios-runtime-v13); hosted
+#   MExtensionServer.jar      the server itself (MPL-2.0, M-Extension-Server, ios-runtime-v14); hosted
 #                             under hardlysleeping/M-Extension-Server
 #   OpenJDK.xcframework.zip   a device-only OpenJDK Zero build (1Selxo/Mangatan, embedded-openjdk-ios13-v16)
 #   java_bundle-device.zip    that build's Java home: modules image, cacerts, security config, tzdb
@@ -26,8 +26,8 @@ SERVER_JAR="${CACHE_DIR}/MExtensionServer-ios.jar"
 OPENJDK_ZIP="${CACHE_DIR}/OpenJDK.xcframework.zip"
 JAVA_BUNDLE_ZIP="${CACHE_DIR}/java_bundle-device.zip"
 
-SERVER_URL="https://github.com/hardlysleeping/M-Extension-Server/releases/download/ios-runtime-v13/MExtensionServer-ios.jar"
-SERVER_SHA256="3db529d095afe24800d9d07ca5eada5f23f38f79d93f4f52fbc9986159a0a6bc"
+SERVER_URL="https://github.com/hardlysleeping/M-Extension-Server/releases/download/ios-runtime-v14/MExtensionServer-ios.jar"
+SERVER_SHA256="cba0a4ea5e21272cb39d10590b07fd2a1e72abe0d0d557b2fc2320e611c25a22"
 OPENJDK_URL="https://github.com/1Selxo/Mangatan/releases/download/embedded-openjdk-ios13-v16/OpenJDK.xcframework.zip"
 OPENJDK_SHA256="f21681caae40e508647e7f18c9082f27fa9aa67ee7f1376725eae528fa2d38cb"
 JAVA_BUNDLE_URL="https://github.com/1Selxo/Mangatan/releases/download/embedded-openjdk-ios13-v16/java_bundle-device.zip"
