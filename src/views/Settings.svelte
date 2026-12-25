@@ -33,6 +33,7 @@
 import { CONTENT_LEVELS, type ContentLevel } from "../lib/content/levels";
 import KeepOfflinePanel from "../components/KeepOfflinePanel.svelte";
 import PrivacyPanel from "../components/PrivacyPanel.svelte";
+import AiPanel from "../components/AiPanel.svelte";
 
   /**
    * The navigation editor (Layout): the phone bar, the rail and the sidebar.
@@ -618,6 +619,11 @@ import PrivacyPanel from "../components/PrivacyPanel.svelte";
       </button>
     </section>
   {/if}
+
+  <details class="group" open>
+    <summary><h2>AI</h2></summary>
+    <AiPanel />
+  </details>
 
   <details class="group" open>
     <summary><h2>Trackers</h2></summary>

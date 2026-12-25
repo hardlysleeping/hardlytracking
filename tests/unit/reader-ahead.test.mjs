@@ -7,6 +7,7 @@ import { DEFAULT_READ_AHEAD, READ_AHEAD_CHOICES, readAheadOf } from '../../src/l
 import { ReaderQueue, readerOrder } from '../../src/lib/reader.ts';
 import { scaleMapOf } from '../../src/lib/reader-scale.ts';
 import { DEFAULT_BOTTOM_NAV, DEFAULT_LIBRARY_TABS, DESTINATION_IDS, LIBRARY_SECTION_IDS, completeOrder, normaliseOrder } from '../../src/lib/nav-order.ts';
+import { aiBaseUrlOf, aiModelsOf, aiProviderOf } from '../../src/lib/ai/providers.ts';
 
 test('ahead choices are finite, default three; malformed preferences cannot expand the queue',()=>{
  assert.deepEqual(READ_AHEAD_CHOICES,[0,2,3,5,10]);
@@ -62,6 +63,8 @@ function freshSettings(){
   if(id.includes('library/continue'))return{DEFAULT_CONTINUE_COLLAPSED:false,continueCollapsedOf:value=>value===true};
   // The nav order validators are pure and dependency-free, so the real ones run here.
   if(id.includes('lib/nav-order'))return{DEFAULT_BOTTOM_NAV,DEFAULT_LIBRARY_TABS,DESTINATION_IDS,LIBRARY_SECTION_IDS,completeOrder,normaliseOrder};
+  // The AI provider/model preferences validate with pure functions too.
+  if(id.includes('lib/ai/providers'))return{aiProviderOf,aiModelsOf,aiBaseUrlOf};
   throw new Error(`Unexpected dependency ${id}`);
  }};
  vm.runInNewContext(stripped,ctx);

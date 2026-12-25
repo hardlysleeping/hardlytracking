@@ -108,6 +108,7 @@ assert p["CFBundleShortVersionString"] == want, f"bundle says {p['CFBundleShortV
 plugins = json.load(open(os.path.join(app, "capacitor.config.json"))).get("packageClassList") or []
 print("plugins:", plugins)
 assert "MihonRuntimePlugin" in plugins, "the runtime plugin is not registered"
+assert "SecretStorePlugin" in plugins, "the keychain plugin is not registered"
 assert os.path.isfile(os.path.join(app, "Frameworks", "MihonRuntime.framework", "MihonRuntime")), "no MihonRuntime.framework"
 assert os.path.isfile(os.path.join(app, "Frameworks", "OpenJDKRuntime.framework", "OpenJDKRuntime")), "no OpenJDKRuntime.framework"
 assert not os.path.exists(os.path.join(app, "_CodeSignature")), "the build is signed; this slot is unsigned"

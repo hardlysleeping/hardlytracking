@@ -16,14 +16,31 @@
 /** The Capacitor bridge, as much of it as anything here needs. */
 interface CapacitorBridge {
   isNativePlatform?: () => boolean;
+  getPlatform?: () => unknown;
   registerPlugin?: (name: string) => unknown;
   Plugins?: Record<string, unknown>;
 }
 
+function bridgeOf(): CapacitorBridge | undefined {
+  return (globalThis as Record<string, unknown>)["Capacitor"] as CapacitorBridge | undefined;
+}
+
 /** Is this page a native shell? The bridge answers for itself, so nothing is guessed from the UA. */
 export function isNativeShell(): boolean {
-  const capacitor = (globalThis as Record<string, unknown>)["Capacitor"] as CapacitorBridge | undefined;
+  const capacitor = bridgeOf();
   return capacitor !== undefined && typeof capacitor.isNativePlatform === "function" && capacitor.isNativePlatform();
+}
+
+/**
+ * "ios" or "android" inside a native shell, "" everywhere else.
+ *
+ * Asked of the bridge for the same reason as `isNativeShell`: a browser tab has no platform to
+ * name, and a settings row that says "the iOS Keychain" in a web page would be a lie.
+ */
+export function nativePlatform(): string {
+  const capacitor = bridgeOf();
+  if (capacitor === undefined || typeof capacitor.getPlatform !== "function") return "";
+  return String(capacitor.getPlatform() ?? "");
 }
 
 /**

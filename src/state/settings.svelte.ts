@@ -42,6 +42,7 @@ function cornerOr(value: unknown): NavCorner {
 import { DEFAULT_READ_AHEAD, readAheadOf, type ReadAhead } from "../lib/reader-ahead";
 import { scaleMapOf } from "../lib/reader-scale";
 import { browseMode, rowStyleOf, type RowStyle } from "../lib/browse-display";
+import { aiBaseUrlOf, aiModelsOf, aiProviderOf, type AiProviderId } from "../lib/ai/providers";
 export type LibraryView = "grid" | "compact" | "list" | "row" | "card";
 export type Sort = "title" | "recent" | "source";
 export type ReaderMode = "vertical" | "paged" | "ltr" | "rtl" | "duo";
@@ -234,6 +235,16 @@ export interface Prefs {
   privacyBandCollapsed: boolean;
   /** The first-run screen has been seen; it never shows again. */
   welcomed: boolean;
+  /**
+   * The optional BYOK AI provider (Settings → AI). A provider id, never a key: the key is kept in
+   * the secret store (`lib/ai/secrets.ts`) and is deliberately not a preference, so no export,
+   * backup or sync document can carry it.
+   */
+  aiProvider: AiProviderId;
+  /** The model chosen per provider id; an absent entry means the provider's own default. */
+  aiModel: Record<string, string>;
+  /** Base URL for the OpenAI-compatible `custom` provider; `""` until the reader supplies one. */
+  aiBaseUrl: string;
 }
 
 class Settings {
@@ -309,6 +320,10 @@ class Settings {
    * so restoring a backup does not re-show the welcome to someone who has used the app for months.
    */
   welcomed = $state(false);
+  /** Which provider AI actions call; no key lives here — see `lib/ai/secrets.ts`. */
+  aiProvider = $state<AiProviderId>("openai");
+  aiModel = $state<Record<string, string>>({});
+  aiBaseUrl = $state("");
 
   private store: LibraryStore | null = null;
 
@@ -389,6 +404,9 @@ class Settings {
     this.privacyPin = pinRecordOf(await read<unknown>("privacyPin", ""));
     this.privacyBandCollapsed = (await read<boolean>("privacyBandCollapsed", false)) === true;
     this.welcomed = await read("welcomed", this.welcomed);
+    this.aiProvider = aiProviderOf(await read<unknown>("aiProvider", this.aiProvider));
+    this.aiModel = aiModelsOf(await read<unknown>("aiModel", this.aiModel));
+    this.aiBaseUrl = aiBaseUrlOf(await read<unknown>("aiBaseUrl", this.aiBaseUrl));
     this.ready = true;
   }
 
@@ -413,7 +431,13 @@ class Settings {
               ? keepCategoriesOf(value)
               : key === "rowStyle"
                 ? rowStyleOf(value)
-                : key === "readerScale"
+                : key === "aiProvider"
+              ? aiProviderOf(value)
+              : key === "aiModel"
+                ? aiModelsOf(value)
+                : key === "aiBaseUrl"
+                  ? aiBaseUrlOf(value)
+                  : key === "readerScale"
                 ? scaleMapOf(value)
                 : key === "privacyPin"
                 ? pinRecordOf(value)

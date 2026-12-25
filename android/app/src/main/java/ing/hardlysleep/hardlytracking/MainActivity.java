@@ -12,6 +12,8 @@ public class MainActivity extends BridgeActivity {
         registerPlugin(FolderPickerPlugin.class);
         registerPlugin(DeviceExtensionsPlugin.class);
         registerPlugin(DownloadsFolderPlugin.class);
+        // The reader's AI provider key: Keystore-backed storage behind `SecretStore` (lib/ai/secrets).
+        registerPlugin(SecretStorePlugin.class);
         super.onCreate(savedInstanceState);
     }
 }
