@@ -43,23 +43,22 @@ a bridge memo and `imageUrl` is the thing to load (`src/api/dalvik.ts:16-25`, `a
 
 Live: `getPopularManga` against the real MangaDex APK answered 200 with a page of titles.
 
-### 2. Its cookies — and only its source's
+### 2. Sign-in cookies
 
-**Answer.** One direction each way, scoped to the source's own host, on every call:
+The source screen stores the bare ID returned by the consent prompt. The provider checks that
+ID and host before reading the device jar, retrying a missing APK or saving response cookies.
+On iOS, WebviewLoginPlugin uses a separate ephemeral HTTPS view with no Capacitor handlers.
+Only unexpired, root-path cookies matching the approved host are eligible. Cancel returns none.
 
-- app → runtime: a `Cookie:` request header for `hostOf(sourceBaseUrl)`, read from the app's jar;
-- runtime → app: whatever `Set-Cookie` the runtime answers with, stored back into the same host's jar.
+The app sends `x-hardlytracking-session: 1`. With `sourceSessions: 1` the server accepts only the
+app's explicit cookie and user-agent headers for this mode. The normal manga HttpSource client
+owns its cookie jar and cache. A changed login or withdrawal clears derived session state on
+the next source call. The proxy drops ambient cookies. A phone with an older runtime may
+browse anonymously but cannot sign in. Rebuild the standalone host from the updated fork too.
 
-The runtime's own jar is **memory-only per source instance** and has no read-back route, which is why
-the header is re-sent on every call and why the app is the store.
-
-**Proof.** `authHeaders()` (`src/api/dalvik.ts:210-220`) emits exactly four session headers —
-`Cookie`, `User-Agent`, `source-base-url`, `x-mangayomi-webview-port`. `authFor()` (`:633`) builds the
-cookie from `options.cookies.header(host)`; `cookiesFor()`/`domainMatches()` (`src/lib/webview/cookies.ts:185`)
-keep it to live cookies whose domain matches that host. `DalvikHandler.kt:75-115` splits the header on
-`;`, builds `okhttp3.Cookie`s on `cleanDomain` and adds them to **that source's** jar. `invoke()`
-(`src/api/dalvik.ts:652-690`) remembers `result.setCookie` for that host. `src/lib/webview/store.ts:1-20`
-states the no-read-back fact the design rests on.
+This protects the standard HTTP path. It cannot revoke data already read by an APK or isolate
+arbitrary JVM code, custom HTTP clients, in-flight image requests or different people sharing
+one runtime. Use a separate host per user.
 
 ### 3. Its preferences and its own state
 
@@ -108,8 +107,8 @@ calls are `popular` / `latest` / `search` / `details` / `chapters` / `pages`
 
 ### 1. A Capacitor plugin
 
-**Answer.** Nothing. The plugin surface is JavaScript in the webview. The only plugin in this project
-with a native half is `MihonRuntimePlugin`, and it exposes **four control methods** — start, status,
+**Answer.** Nothing. The plugin surface is JavaScript in the webview. The separate login plugin belongs to the app UI.
+`MihonRuntimePlugin` exposes **four control methods** — start, status,
 pause, stop — over four C entry points. No JNI method registered for the JVM reaches any of them, and
 the runtime's answer crosses the boundary as a string (`objectMapper.writeValueAsString(invocation.result)`
 in `DalvikHandler.kt`), not as an object graph the app then hands to native code.

@@ -136,9 +136,10 @@ function capacitorDriver(): WebviewDriver {
       // The page's own bridge, which needs nothing loaded. There is deliberately no package
       // fallback: `@capacitor/core` asks the same object, and on a shell where that import hangs it
       // has no deadline, so the wait would never surface as anything.
-      const login = nativePlugin<{ open(page: { url: string; title?: string }): Promise<NativeLoginAnswer> }>("WebviewLogin");
+      const login = nativePlugin<{ open(page: { url: string; sourceHost: string; title?: string }): Promise<NativeLoginAnswer> }>("WebviewLogin");
       if (login === null) throw new Error("This build has no registered native login page.");
       const answer = await login.open({
+        sourceHost: page.hosts[0] ?? "",
         url: page.url,
         ...(page.title === undefined ? {} : { title: page.title }),
         ...(page.headers === undefined ? {} : { headers: page.headers }),

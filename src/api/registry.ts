@@ -36,6 +36,7 @@ import type { Transport } from "./transport";
 import { webdavEnabled, webdavSettings } from "../lib/webdav";
 import { splitId, type SourceProvider } from "./source";
 import type { LibraryStore } from "../lib/db/store";
+import { detectPlatform } from "../lib/webview/index";
 import type { CookieJar } from "../lib/webview/store";
 import { wirePreferences } from "../lib/extensions/prefs";
 import { createPortableProvider, type PortableRuntime } from "../lib/extensions/portable-provider";
@@ -72,6 +73,8 @@ export interface RegistryConfig {
    * restart (the runtime's own jar is memory-only). Absent means no session is carried.
    */
   cookies?: CookieJar;
+  /** No grant means no access to the device jar, even on a shared domain. */
+  cookieConsent?: (sourceId: string, host: string) => Promise<boolean>;
   /**
    * The user's own Komga servers, when configured; absent means "read the saved list".
    *
@@ -455,6 +458,8 @@ export async function openDalvik(
       extensions,
       // The session travels on every call: cookies from this device's jar, the UA the webview used,
       // and — when this build hosts one — the port of the app's own webview bridge.
+      ...(config.cookieConsent === undefined || (detectPlatform() === "capacitor" && capabilities.sourceSessions !== 1)
+        ? {} : { cookieConsent: config.cookieConsent }),
       ...(config.cookies === undefined ? {} : { cookies: config.cookies }),
       ...(config.userAgent === undefined ? {} : { userAgent: config.userAgent }),
       ...(config.webviewPort === undefined ? {} : { webviewPort: config.webviewPort }),

@@ -110,7 +110,7 @@
    * The login button opens a webview, which is where the cookie jar starts being shared, so the
    * question is asked before that page loads rather than after it has already been used.
    */
-  let askConsent = $state<{ host: string; question: string } | null>(null);
+  let askConsent = $state<{ sourceId: string; host: string; question: string } | null>(null);
 
   const source = $derived(library.sources.find((row) => row.id === sourceId) ?? null);
   /** The provider behind this source, or null when it is gone (extension removed mid-visit). */
@@ -201,6 +201,8 @@
     // Latest set the mode, this effect re-ran, and set it back to Popular. The tabs stopped working
     // and the only thing that moved was nothing. The effect depends on `sourceId` and readiness.
     void sourceId;
+    loginState = "idle";
+    askConsent = null;
     if (!ready) return;
     untrack(() => {
       items = [];
@@ -248,6 +250,7 @@
     busy = true;
     error = null;
     loginUrl = null;
+    askConsent = null;
     try {
       const provider = providerFor(library.profile.providers, sourceId);
       const result = await listing(provider, next);
@@ -292,11 +295,13 @@
    */
   async function login(): Promise<void> {
     if (library.profile === null) return;
+    const wanted = sourceId;
     loginState = "busy";
     try {
       const result = await library.profile.login(sourceId, { loginUrl });
+      if (wanted !== sourceId) return;
       if (result.status === "consent") {
-        askConsent = { host: result.host, question: result.question };
+        askConsent = result;
         loginState = "idle";
         return;
       }
@@ -316,6 +321,7 @@
               : `The source still refuses this session: ${result.reason}`;
       loginState = "idle";
     } catch (e) {
+      if (sourceId !== wanted) return;
       error = e instanceof Error ? e.message : String(e);
       loginState = "idle";
     }
@@ -324,9 +330,18 @@
   /** Remember the yes, then run the login that was waiting on it. */
   async function allowCookies(): Promise<void> {
     if (library.profile === null || askConsent === null) return;
-    await library.profile.consent.grant(sourceId, askConsent.host);
+    const wanted = sourceId;
+    const request = askConsent;
     askConsent = null;
-    await login();
+    loginState = "busy";
+    try {
+      await library.profile.consent.grant(request.sourceId, request.host);
+      if (sourceId === wanted) await login();
+    } catch (e) {
+      if (sourceId !== wanted) return;
+      loginState = "idle";
+      error = e instanceof Error ? e.message : String(e);
+    }
   }
 
   function setMode(next: BrowseTab): void {
@@ -419,14 +434,14 @@
   {#if askConsent !== null}
     <div class="consent" role="group" aria-label="Cookie permission">
       <p class="cq">{askConsent.question}</p>
-      <p class="cd">The sign-in page runs on the site itself. Whatever it sets is kept on this device and sent to the source with each request, so you stay signed in. Refusing keeps the source working, just signed out.</p>
+      <p class="cd">This device saves sign-in cookies for {askConsent.host} and sends them to this source with each request. Disable the extension to revoke access.</p>
       <div class="cacts">
         <button class="btn ghost" onclick={() => (askConsent = null)}>Not now</button>
         <button class="btn primary" onclick={() => void allowCookies()}>Allow</button>
       </div>
     </div>
   {/if}
-  {#if loginUrl !== null}
+  {#if loginUrl !== null && askConsent === null}
     <button class="btn login" disabled={loginState === "busy"} onclick={() => void login()}>
       {loginState === "busy" ? "Waiting for the login page…" : "Log in to this source"}
     </button>

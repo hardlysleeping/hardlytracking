@@ -1,9 +1,8 @@
 # HardlyTracking — App Store release checklist
 
-The target is the smallest change set that satisfies the current 4.7 plug-in rules, not a
-permission framework. Paperback (16+, "Unrestricted Web Access", TypeScript extension API, on the
-store today) is the precedent for the architecture; what it does not prove is OpenJDK executing
-Mihon APK bytecode rather than JavaScript — see **Risk** at the bottom.
+This checklist tracks engineering evidence. It cannot establish App Review approval.
+See [Apple’s review guidelines](https://developer.apple.com/app-store/review/guidelines/)
+and the outstanding runtime and moderation checks below.
 
 **Not building** (dropped deliberately, do not re-add without a review reason): a `softwareGrants`
 or `softwareBlocks` table, per-cookie permission prompts, an APK `.so` scanner, a capability-policy
@@ -16,7 +15,7 @@ reading-history consent prompt.
 |---|---|---|
 | 1 | Repo add needs a confirmation step | **Done** — `?repo=…` and the URL field both open a confirmation panel (name, host, ecosystem, package count, the third-party line) and the repo store is written only by Add Repository (`src/lib/extensions/proposal.ts`, `tests/unit/repo-confirm.test.mjs`) |
 | 2 | Restricted / Mature / Adult content levels | **Done in the tree** — `contentLevel` + `adultDeclared` in `src/state/settings.svelte.ts`, filtering in Extensions/Browse/Search, the age step in Settings, and `installEntry` refuses a hidden package even from a direct detail link (`src/lib/content/levels.ts`, `tests/unit/content-levels.test.mjs`) |
-| 3 | Per-source cookie consent | **Done in the tree** — the prompt in `Source.svelte`, the grant map in `src/lib/webview/consent.ts`, the gate in `src/api/mihon-bridge.ts`, and revoke on uninstall/disable (`tests/unit/webview-consent.test.mjs`, `tests/unit/mihon-bridge-consent.test.mjs`) |
+| 3 | Per-source cookie consent | **Device verification pending** — the prompt in `Source.svelte`, the grant map in `src/lib/webview/consent.ts`, the gate in `src/api/mihon-bridge.ts`, and revoke on uninstall/disable (`tests/unit/webview-consent.test.mjs`, `tests/unit/mihon-bridge-consent.test.mjs`) |
 | 4 | Software detail route + universal link | **Done in the tree** — `#/software/<pkg>` and `#/software/<repo>/<pkg>`, canonical `https://hardlytracking.app/source?repo=…&id=…`, the entitlement and the association file. See §4. The device half (a tap on the link opening the app) needs the iPhone and the host that serves `hardlytracking.app` |
 | 5 | Report Source | **Done in the tree** — prefilled report with package, repository, version and reason from the extension row; copied to the clipboard while no report address is configured (`src/lib/report/source.ts`, `tests/unit/report-source.test.mjs`) |
 | 6 | Runtime boundary | **Done** — recorded in `docs/runtime-boundary.md`; the test `tests/unit/runtime-boundary.test.mjs` ("a downloaded extension reaches no native API") passes |
@@ -323,16 +322,27 @@ Order: **repo confirmation → content levels → cookie consent → detail rout
 
 ## Risk
 
-Apple allows plug-ins under 4.7 and is currently distributing Paperback, whose public description
-advertises downloadable scripting. The part with no direct precedent is **embedded OpenJDK executing
-Mihon APK bytecode**. No code change removes that uncertainty; the architecture above is the closest
-fit to the rules, and the honest answer at review time is the `/dalvik` boundary documented in item 6.
+Guideline 2.5.2 limits downloaded code that changes functionality. Guideline 4.7 allows
+plug-ins under conditions. Another reader’s listing does not establish approval for an
+embedded JVM running downloaded DEX code. Disclose the conversion, process privileges,
+source index and sign-in flow to Review. The protocol tests do not prove APK isolation.
+
+- Verify report delivery and response handling, filtering, appropriate blocking and privacy
+  controls under 4.7.1. Verify authorization to use and download any review content.
+- Under 4.7.2, check whether software can reach native technology requiring Apple’s prior
+  permission. Under 4.7.3, demonstrate explicit consent for each data or permission handoff.
+  Assess the persistent grant and revocation behavior with App Review.
+- Verify the complete software index, metadata and universal links under 4.7.4, plus age
+  identification and restrictions under 4.7.5.
+- On the actual build check for `sourceSessions: 1`, then test sign-in, cancellation,
+  two sources on the same host, disable/re-enable, restart and expired cookies. Verify
+  live MangaDex verification and a Weeb Central page image on iPhone. Older runtimes
+  do not offer the new phone login.
 
 ## The disclosure this app publishes
 
-4.7.2 asks that an app making third-party software available be clear that the software is not
-the app. Paperback's wording is the model, and HardlyTracking now carries the same statement in two
-places that cannot drift apart:
+The disclosure explains who maintains third-party sources. The app operator retains
+responsibility for software offered in the app.
 
 - `README.md` → **Third-party sources**: not developed or maintained by the HardlyTracking
   developers, no information provided about them, support goes to the publisher, and extension

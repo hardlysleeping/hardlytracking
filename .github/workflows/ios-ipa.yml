@@ -58,8 +58,8 @@ jobs:
           node -e "
             const config = require('./ios/App/App/capacitor.config.json');
             const list = config.packageClassList || [];
-            if (!list.includes('MihonRuntimePlugin')) {
-              console.error('MihonRuntimePlugin is missing from packageClassList:', list.join(', '));
+            if (!list.includes('MihonRuntimePlugin') || !list.includes('WebviewLoginPlugin')) {
+              console.error('Missing runtime or login plugin in packageClassList:', list.join(', '));
               process.exit(1);
             }
             console.log('registered plugins:', list.join(', '));

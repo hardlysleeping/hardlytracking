@@ -44,26 +44,29 @@ comic reader,cbz,cbr,pdf,komga,suwayomi,local files,library,self hosted,offline
 
 ## Age rating
 
-17+ if the extension host ships (user-added sources can carry adult material, and the app's own
-content levels hide them by default at *Restricted* and *Mature*). Tachimanga sits at 16+ with the same
-exposure; 17+ is the honest answer for a client whose sources the user chooses.
+Complete the current App Store Connect questionnaire against the shipping build. Include
+user-added sources, unrestricted web access where applicable, the default content level and
+the declared-age gate. Verify the resulting rating against the actual available software.
 
 ## Review notes
 
-> HardlyTracking is a reading client. It contains no content and no source list.
+> HardlyTracking reads user-provided files and can connect to user-configured servers.
+> It includes a first-party HardlyTracking Extensions index. Users can also add third-party
+> repository URLs, inspect the repository and separately choose which packages to install.
 >
-> 1. Three sources ship with the app: this device's own files; the Internet Archive (a public library
->    of public-domain and openly licensed scans); and an optional server the user runs themselves
->    (Komga or Suwayomi), configured with the user's own address and login.
-> 2. A user may add a third-party source repository URL that they supply themselves. The app does not
->    ship, embed, recommend or link to any repository, and holds no list of websites.
-> 3. The optional extension runtime executes those user-installed source plugins in an interpreter;
->    no native code is downloaded, and it cannot change the app's own features. Precedent: Tachimanga
->    (id6447486175) and Suwatte (id6448855813) are on the store with the same model.
-> 4. Reading works with no server at all: the Internet Archive source is usable on a fresh install,
->    and a public-domain CBZ can be opened from Files to exercise the local reader.
-> 5. No analytics, no tracking, no account is required. The optional sync subscription is the only
->    paid feature and is bought through in-app purchase.
+> On iPhone, a Mihon source package is an Android APK. The bundled M-Extension-Server
+> converts its DEX bytecode to JVM classes and runs them with an embedded OpenJDK Zero
+> interpreter in the app process. The source supplies catalogue, search, chapter and page
+> data to the reader. The app does not launch Android or install native APK libraries.
+> The optional paired HT-Server can run sources on the user's own computer.
+>
+> For a source requesting sign-in, the reader asks before sharing cookies with that source.
+> Sign-in uses a separate, temporary web view. Disabling or removing the extension revokes
+> the grant. Local reading requires no account. This iOS build does not sell subscriptions.
+
+Before submitting, supply a working, authorized test source and review steps including sign-in,
+reporting and the source's universal link. Verify the source index and age gate on the submitted
+build. Check the reporting inbox and response process. A clipboard draft alone cannot deliver a report.
 
 ## What must never appear on the listing
 

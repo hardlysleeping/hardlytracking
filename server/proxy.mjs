@@ -206,6 +206,15 @@ const host = createHostExtensions({ dir: STATE, dalvikUrl: DALVIK });
  */
 async function serveDalvik(request, response) {
   const incoming = new URL(request.url ?? "/", "http://localhost");
+  // The app never needs the JVM's shutdown or administration routes.
+  const route = incoming.pathname.slice("/api/dalvik".length);
+  if (!(request.method === "POST" && route === "/dalvik") &&
+      !(["GET", "HEAD"].includes(request.method) && (route === "/capabilities" || /^\/(image|video)\//.test(route)))) {
+    response.writeHead(404);
+    response.end();
+    return;
+  }
+  response.setHeader("Access-Control-Expose-Headers", "X-Mangayomi-Extension-Id");
   const target = `${DALVIK}${upstreamPath(incoming.pathname, /^\/api\/dalvik/)}${incoming.search}`;
   const headers = forwardHeaders(request);
   // The browser's own `User-Agent` must never reach the runtime: the runtime applies whatever UA it
@@ -217,10 +226,18 @@ async function serveDalvik(request, response) {
   // silently), so a UA the app means to send travels as `x-hardlytracking-user-agent`, the same way
   // the session travels as `x-hardlytracking-cookies`. Absent means absent: the runtime keeps the
   // extension's own identity, which is what a source expects.
+  // The proxy origin's own cookies are never a source login. New hosts also read the
+  // explicit headers directly, so URLSession defaults cannot impersonate a WebView.
+  const explicitCookie = request.headers["x-hardlytracking-cookies"];
+  if (!explicitCookie) delete headers.cookie;
   const appUserAgent = headers["x-hardlytracking-user-agent"];
   delete headers["x-hardlytracking-user-agent"];
   delete headers["user-agent"];
   if (typeof appUserAgent === "string" && appUserAgent !== "") headers["user-agent"] = appUserAgent;
+  if (headers["x-hardlytracking-session"] === "1") {
+    if (explicitCookie) headers["x-hardlytracking-cookies"] = explicitCookie;
+    if (appUserAgent) headers["x-hardlytracking-user-agent"] = appUserAgent;
+  }
   // `node:http` (unlike `fetch`) forwards `host` verbatim, and this one names the proxy's own port.
   delete headers["host"];
   // The LAN token is this app's secret, not the runtime's; the Komga hop already strips it.
@@ -611,7 +628,7 @@ const server = createServer((request, response) => {
     // "Failed to fetch", with nothing in the server log.
     response.setHeader(
       "Access-Control-Allow-Headers",
-      "content-type, x-hardlytracking-token, x-hardlytracking-cookies, x-hardlytracking-user-agent, source-base-url, x-mangayomi-webview-port",
+      "content-type, x-hardlytracking-token, x-hardlytracking-session, x-hardlytracking-cookies, x-hardlytracking-user-agent, source-base-url, x-mangayomi-webview-port",
     );
     // DELETE and PATCH are how a phone uninstalls and disables a PC's extension; a preflight that
     // does not list them is a request the browser never sends.
