@@ -45,6 +45,10 @@ export const STORES = [
   "books",
   /** An installed community plugin: its manifest, its grant and its failure count. */
   "plugins",
+  /** The global character database: one record per character, independent of titles and sources. */
+  "characters",
+  /** A title's local character tags. Keyed by series id, so it varies by source — never packed. */
+  "characterTags",
   /** The plugin's own package bytes, keyed `<id>@<version>` so a rollback needs no download. */
   "pluginPackages",
   /** A plugin's own key/value space. Namespaced by plugin id in the row key. */
@@ -76,6 +80,8 @@ const KEY_PATH: Record<StoreName, string> = {
   mappings: "seriesId",
   repos: "url",
   books: "seriesId",
+  characters: "id",
+  characterTags: "seriesId",
   plugins: "id",
   pluginPackages: "id",
   pluginStorage: "key",
@@ -150,9 +156,10 @@ export interface Database {
 }
 
 const DB_NAME = "hardlytracking";
+// 19: the character database (`characters`, `characterTags`) — see `src/lib/characters/`;
 // 18: the `owner` index — see `byOwner`, and 17: the bytes stores (`bookFiles`, `downloadPageData`,
 // `imageCacheData`) — see `STORES`.
-const DB_VERSION = 18;
+const DB_VERSION = 19;
 
 function wrap<T>(request: IDBRequest<T>): Promise<T> {
   return new Promise((resolve, reject) => {
