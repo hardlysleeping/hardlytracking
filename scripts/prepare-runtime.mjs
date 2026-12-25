@@ -39,13 +39,16 @@ const JRE = join(RUNTIME, "jre");
  * v1.0.9 was six weeks older than the live Keiyoushi index, whose extensions are all built against
  * extension-lib 1.6. On that jar a real APK installs and lists its sources, then every network call
  * dies with `VerifyError: Bad type on operand stack` in extension-lib's shared okhttp interceptor —
- * measured 3/3 runs, two extensions, both v1.0.9 builds. v1.1.1 is the release that made the same
- * two extensions pass install → popular → details → chapters → pages.
+ * measured 3/3 runs, two extensions, both v1.0.9 builds. v1.1.1 made the same two extensions pass
+ * install → popular → details → chapters → pages, but current extensions reference the newer Mihon
+ * source model (`SManga$ContentRating`), which the v1.1.1 jar does not carry. v1.0.10.1 (the latest
+ * 1Selxo/M-Extension-Server release, the project's surviving home after kodjodevf's repository was
+ * removed) has that model and the v1.1.1 fixes.
  */
-const VERSION = "v1.1.1";
-const JAR_NAME = "MExtensionServer-v1.1.1-r1.jar";
+const VERSION = "v1.0.10.1";
+const JAR_NAME = "MExtensionServer-v1.0.10.1-r1.jar";
 /** The jar inside every platform bundle is the same file; this is its hash. */
-const JAR_SHA256 = "b5cdb25b13a9b7146eb8e6f7539dc407e913e77e8f7b1534642287afdbf14f40";
+const JAR_SHA256 = "24e244c3fee6c7b903605168d08c03820862a1f5c9adadad639de064683c28bb";
 
 /** Release asset per platform. The bundles differ only in the JRE they carry. */
 const ASSETS = {
@@ -123,7 +126,9 @@ async function main() {
   }
 
   const asset = ASSETS[key];
-  const url = `https://github.com/kodjodevf/M-Extension-Server/releases/download/${VERSION}/${asset}`;
+  // Upstream moved from kodjodevf/M-Extension-Server (deleted from GitHub) to 1Selxo/M-Extension-Server;
+  // every platform still carries the same jar, checked by the hash above.
+  const url = `https://github.com/1Selxo/M-Extension-Server/releases/download/${VERSION}/${asset}`;
   // The version is part of the cache name. Keyed by asset name alone, a pin bump reused the old
   // archive and failed with "no MExtensionServer-<new>-r1.jar in <asset>" — the hash check could not
   // see it, because the wrong bundle was never unpacked.
