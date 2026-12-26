@@ -29,6 +29,7 @@ import type { CookieJar } from "../lib/webview/store";
 import { hostOf } from "../lib/webview/cookies";
 import { dalvikChanges, dalvikFilters, mapFilters, type DalvikRawFilter } from "../lib/source-filters";
 import { joinId, nativeId, paged, providerLabel, type Chapter, type Page, type Paged, type ProviderKind, type Series, type Source, type SourceFilter, type SourceFilterSelection, type SourceProvider } from "./source";
+import type { AidokuSourceInfo } from "../lib/hosts/wasm/aidoku-package";
 
 export type DalvikMethod =
   | "sourcesManga"
@@ -549,6 +550,16 @@ export interface InstalledExtension {
     /** The bundle text, as the repository served it. */
     source: string;
     metadata: { id: string; name: string; version: number | string; website?: string; languages?: string[]; rating?: number };
+  };
+  /**
+   * An Aidoku source's compiled wasm and metadata, kept on the row the way an APK is.
+   *
+   * The wasm is the install: a later launch boots it straight from here, with no repository and
+   * no download to repeat.
+   */
+  aidoku?: {
+    wasm: ArrayBuffer;
+    info: AidokuSourceInfo;
   };
 }
 
