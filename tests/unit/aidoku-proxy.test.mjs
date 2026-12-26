@@ -279,6 +279,89 @@ test('redirects are followed and the final URL is reported', async () => {
   }
 });
 
+test('a redirect to a private host is refused with 403 and the private target is never fetched', async () => {
+  const hits = [];
+  let port = '';
+  const upstream = createServer((req, res) => {
+    hits.push(req.url);
+    if (req.url === '/jump-loopback') {
+      res.writeHead(302, { location: `http://127.0.0.1:${port}/secret` });
+      res.end();
+      return;
+    }
+    if (req.url === '/jump-mapped') {
+      res.writeHead(302, { location: `http://[::ffff:7f00:1]:${port}/secret-mapped` });
+      res.end();
+      return;
+    }
+    res.writeHead(200, { 'content-type': 'text/plain' });
+    res.end('should not be reached');
+  });
+  const base = await listen(upstream);
+  port = new URL(base).port;
+  const proxy = proxyServer(base);
+  const origin = await listen(proxy);
+  try {
+    const loopback = await fetch(origin + route(TEST_ORIGIN + '/jump-loopback'));
+    assert.equal(loopback.status, 403);
+    await loopback.text();
+    const mapped = await fetch(origin + route(TEST_ORIGIN + '/jump-mapped'));
+    assert.equal(mapped.status, 403);
+    await mapped.text();
+    assert.deepEqual(hits, ['/jump-loopback', '/jump-mapped']);
+  } finally {
+    await close(proxy);
+    await close(upstream);
+  }
+});
+
+test('redirects within the cap are followed and a longer chain is refused with 502', async () => {
+  const hits = [];
+  const upstream = createServer((req, res) => {
+    hits.push(req.url);
+    const shallow = /^\/hop\/(\d+)$/.exec(req.url);
+    if (shallow) {
+      const step = Number(shallow[1]);
+      if (step < 5) {
+        res.writeHead(302, { location: `/hop/${step + 1}` });
+        res.end();
+        return;
+      }
+      res.writeHead(200, { 'content-type': 'text/plain' });
+      res.end('five redirects');
+      return;
+    }
+    const deep = /^\/deep\/(\d+)$/.exec(req.url);
+    if (deep) {
+      const step = Number(deep[1]);
+      res.writeHead(302, { location: `/deep/${step + 1}` });
+      res.end();
+      return;
+    }
+    res.writeHead(200, { 'content-type': 'text/plain' });
+    res.end('deep end');
+  });
+  const base = await listen(upstream);
+  const proxy = proxyServer(base);
+  const origin = await listen(proxy);
+  try {
+    const withinCap = await fetch(origin + route(TEST_ORIGIN + '/hop/0'));
+    assert.equal(withinCap.status, 200);
+    assert.equal(await withinCap.text(), 'five redirects');
+    assert.equal(decodeURIComponent(withinCap.headers.get('x-aidoku-final-url')), TEST_ORIGIN + '/hop/5');
+
+    hits.length = 0;
+    const tooLong = await fetch(origin + route(TEST_ORIGIN + '/deep/0'));
+    assert.equal(tooLong.status, 502);
+    await tooLong.text();
+    // /deep/0..5 were fetched; /deep/6 was never requested because the sixth redirect was refused.
+    assert.deepEqual(hits, ['/deep/0', '/deep/1', '/deep/2', '/deep/3', '/deep/4', '/deep/5']);
+  } finally {
+    await close(proxy);
+    await close(upstream);
+  }
+});
+
 test('a fetch error is reported as 502', async () => {
   // Reserve a port, close the listener, then ask the proxy to fetch it: connection refused.
   const reserve = createServer();

@@ -114,13 +114,65 @@ export async function serveAidoku(request, response, options = {}) {
   }, deadlineMs);
 
   try {
-    const upstream = await doFetch(target.url, {
-      method,
-      headers,
-      body: payload,
-      redirect: "follow",
-      signal: controller.signal,
-    });
+    const redirectStatuses = new Set([301, 302, 303, 307, 308]);
+    const maxRedirects = 5;
+    let currentUrl = target.url;
+    let currentMethod = method;
+    let currentBody = payload;
+    let hops = 0;
+    let upstream;
+
+    while (true) {
+      upstream = await doFetch(currentUrl, {
+        method: currentMethod,
+        headers,
+        body: currentBody,
+        redirect: "manual",
+        signal: controller.signal,
+      });
+
+      if (!redirectStatuses.has(upstream.status)) break;
+      const location = upstream.headers.get("location");
+      if (location === null) break;
+      // Never follow a redirect with fetch's own redirect handling: every hop goes
+      // through aidokuTarget so a public URL cannot bounce the proxy to a private one.
+      try {
+        if (upstream.body !== null) await upstream.body.cancel();
+      } catch {
+        // A body that cannot be drained is not a reason to keep the redirect response.
+      }
+      if (hops >= maxRedirects) {
+        refuse(response, 502, "too many redirects");
+        return;
+      }
+      let nextUrl;
+      try {
+        nextUrl = new URL(location, currentUrl).toString();
+      } catch {
+        refuse(response, 502, "bad redirect location");
+        return;
+      }
+      // 303 switches to GET, and 301/302 do the same for POST (fetch's own rule);
+      // 307/308 repeat the method and body.
+      let nextMethod = currentMethod;
+      let nextBody = currentBody;
+      if (
+        (upstream.status === 303 && currentMethod !== "GET") ||
+        ((upstream.status === 301 || upstream.status === 302) && currentMethod === "POST")
+      ) {
+        nextMethod = "GET";
+        nextBody = undefined;
+      }
+      const hop = aidokuTarget(nextUrl, nextMethod);
+      if (hop.error !== undefined) {
+        refuse(response, hop.status, hop.error);
+        return;
+      }
+      hops += 1;
+      currentUrl = hop.url;
+      currentMethod = nextMethod;
+      currentBody = nextBody;
+    }
 
     const stated = Number.parseInt(upstream.headers.get("content-length") ?? "", 10);
     if (Number.isFinite(stated) && stated > AIDOKU_RESPONSE_MAX_BYTES) {
@@ -152,7 +204,7 @@ export async function serveAidoku(request, response, options = {}) {
       "Content-Type": type,
       "Content-Length": String(bytes.length),
       "Cache-Control": "no-store",
-      "x-aidoku-final-url": encodeURIComponent(upstream.url || target.url),
+      "x-aidoku-final-url": encodeURIComponent(currentUrl),
     });
     response.end(bytes);
   } catch (error) {
