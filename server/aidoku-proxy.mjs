@@ -27,6 +27,9 @@ const HEADER_ALLOW = new Set([
   "content-type",
 ]);
 
+/** Browser-settable envelope carrying the source's allow-listed headers. */
+const HEADER_ENVELOPE = "x-aidoku-headers";
+
 const DEFAULT_USER_AGENT = "Mozilla/5.0 (Linux; Android 13; HardlyTracking)";
 
 /**
@@ -62,21 +65,67 @@ function refuse(response, status, error) {
   response.end(JSON.stringify({ error }));
 }
 
+/** Decode the source-header envelope, keeping only the allow-listed string values. */
+function decodeHeaderEnvelope(raw) {
+  if (typeof raw !== "string" || raw === "") return {};
+  let parsed;
+  try {
+    parsed = JSON.parse(Buffer.from(raw, "base64").toString("utf8"));
+  } catch {
+    return null;
+  }
+  if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) return null;
+  const headers = {};
+  for (const [name, value] of Object.entries(parsed)) {
+    const lower = name.toLowerCase();
+    if (HEADER_ALLOW.has(lower) && typeof value === "string" && value !== "") {
+      headers[lower] = value;
+    }
+  }
+  return headers;
+}
+
+function abortError() {
+  const error = new Error("the Aidoku proxy deadline expired");
+  error.name = "AbortError";
+  return error;
+}
+
+/** Race an async lookup against the proxy's abort signal so a stalled resolver cannot pin it. */
+function withinAbort(promise, signal) {
+  if (signal === undefined) return promise;
+  const settled = Promise.resolve(promise);
+  // If abort wins, the lookup may still reject later; treat that rejection as handled.
+  settled.catch(() => undefined);
+  if (signal.aborted) return Promise.reject(abortError());
+  let onAbort;
+  const aborted = new Promise((_, reject) => {
+    onAbort = () => reject(abortError());
+    signal.addEventListener("abort", onAbort, { once: true });
+  });
+  return Promise.race([settled, aborted]).finally(() => {
+    if (onAbort !== undefined) signal.removeEventListener("abort", onAbort);
+  });
+}
+
 /**
  * Reject a hostname whose resolved addresses include any private/loopback target.
  * IP literals were already checked by aidokuTarget and skip lookup. This runs before
  * fetch; a hostname whose answer changes between lookup and fetch (DNS rebinding)
  * remains a time-of-check/time-of-use limitation because fetch resolves independently.
  */
-async function privateResolution(hostname, lookupHost) {
+async function privateResolution(hostname, lookupHost, signal) {
   const host = hostname.replace(/^\[|\]$/g, "");
   if (isIP(host) !== 0) return null;
   let rows;
   try {
-    rows = await lookupHost(host);
-  } catch {
+    rows = await withinAbort(lookupHost(host), signal);
+  } catch (error) {
+    if (signal?.aborted) throw abortError();
+    if (error?.name === "AbortError") throw error;
     return { status: 502, error: "could not resolve host" };
   }
+  if (signal?.aborted) throw abortError();
   const list = Array.isArray(rows) ? rows : rows ? [rows] : [];
   if (list.length === 0) return { status: 502, error: "could not resolve host" };
   for (const row of list) {
@@ -96,10 +145,17 @@ export async function serveAidoku(request, response, options = {}) {
     return;
   }
 
+  const envelope = decodeHeaderEnvelope(request.headers[HEADER_ENVELOPE]);
+  if (envelope === null) {
+    refuse(response, 400, "bad header envelope");
+    return;
+  }
   const headers = {};
   for (const [name, value] of Object.entries(request.headers)) {
     if (HEADER_ALLOW.has(name) && typeof value === "string" && value !== "") headers[name] = value;
   }
+  // The source's own headers win over browser-generated ones.
+  Object.assign(headers, envelope);
   if (!headers["user-agent"]) headers["user-agent"] = DEFAULT_USER_AGENT;
   // Plain bytes in, plain bytes out: no compressed upstream body whose encoding we would
   // have to describe separately from the decoded length we hand the page.
@@ -143,7 +199,11 @@ export async function serveAidoku(request, response, options = {}) {
   }, deadlineMs);
 
   try {
-    const initialResolution = await privateResolution(new URL(target.url).hostname, lookupHost);
+    const initialResolution = await privateResolution(
+      new URL(target.url).hostname,
+      lookupHost,
+      controller.signal,
+    );
     if (initialResolution !== null) {
       refuse(response, initialResolution.status, initialResolution.error);
       return;
@@ -202,7 +262,11 @@ export async function serveAidoku(request, response, options = {}) {
         refuse(response, hop.status, hop.error);
         return;
       }
-      const hopResolution = await privateResolution(new URL(hop.url).hostname, lookupHost);
+      const hopResolution = await privateResolution(
+        new URL(hop.url).hostname,
+        lookupHost,
+        controller.signal,
+      );
       if (hopResolution !== null) {
         refuse(response, hopResolution.status, hopResolution.error);
         return;

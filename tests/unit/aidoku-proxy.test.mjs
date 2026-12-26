@@ -564,6 +564,125 @@ test('a fetch error is reported as 502', async () => {
   }
 });
 
+test('the source header envelope overrides browser headers and drops disallowed names', async () => {
+  let seen = null;
+  const upstream = createServer((req, res) => {
+    seen = req.headers;
+    res.writeHead(200, { 'content-type': 'text/plain' });
+    res.end('ok');
+  });
+  const base = await listen(upstream);
+  const proxy = proxyServer(base);
+  const origin = await listen(proxy);
+  const envelope = value => Buffer.from(JSON.stringify(value)).toString('base64');
+  try {
+    const response = await fetch(origin + route(TEST_ORIGIN + '/headers'), {
+      headers: {
+        accept: 'browser-accept',
+        'user-agent': 'BrowserUA/1',
+        'accept-encoding': 'gzip, br',
+        'x-aidoku-headers': envelope({
+          Accept: 'source-accept',
+          'User-Agent': 'SourceUA/2',
+          Referer: 'https://example.test/from',
+          Cookie: 'session=source',
+          Authorization: 'Bearer secret',
+          'X-Custom': 'dropped',
+          'Accept-Encoding': 'gzip',
+        }),
+      },
+    });
+    assert.equal(response.status, 200);
+    await response.text();
+    assert.equal(seen.accept, 'source-accept');
+    assert.equal(seen['user-agent'], 'SourceUA/2');
+    assert.equal(seen.referer, 'https://example.test/from');
+    assert.equal(seen.cookie, 'session=source');
+    assert.equal(seen.authorization, undefined);
+    assert.equal(seen['x-custom'], undefined);
+    assert.equal(seen['x-aidoku-headers'], undefined, 'the envelope itself never goes upstream');
+    assert.equal(seen['accept-encoding'], 'identity');
+
+    // Without a source UA, a browser UA still reaches upstream.
+    await fetch(origin + route(TEST_ORIGIN + '/browser-ua'), {
+      headers: { 'user-agent': 'BrowserUA/3' },
+    });
+    assert.equal(seen['user-agent'], 'BrowserUA/3');
+
+    // A malformed envelope is refused before any upstream fetch.
+    const before = seen;
+    const bad = await fetch(origin + route(TEST_ORIGIN + '/bad-envelope'), {
+      headers: { 'x-aidoku-headers': 'not base64 json' },
+    });
+    assert.equal(bad.status, 400);
+    assert.equal(await bad.text(), JSON.stringify({ error: 'bad header envelope' }));
+    assert.equal(seen, before);
+  } finally {
+    await close(proxy);
+    await close(upstream);
+  }
+});
+
+test('a stalled DNS lookup for the initial target is aborted by the deadline into 504', async () => {
+  const upstream = createServer((req, res) => {
+    res.writeHead(200, { 'content-type': 'text/plain' });
+    res.end('unreachable');
+  });
+  const base = await listen(upstream);
+  const proxy = createServer((req, res) =>
+    serveAidoku(req, res, {
+      fetchImpl: publicFetch(TEST_ORIGIN, base),
+      lookup: () => new Promise(() => {}),
+      deadlineMs: 120,
+    }),
+  );
+  const origin = await listen(proxy);
+  try {
+    const started = Date.now();
+    const response = await fetch(origin + route(TEST_ORIGIN + '/stalled'));
+    assert.equal(response.status, 504);
+    assert.equal(await response.text(), JSON.stringify({ error: 'upstream timed out' }));
+    assert.ok(Date.now() - started < 2000, 'the lookup race ends with the proxy deadline');
+  } finally {
+    await close(proxy);
+    await close(upstream);
+  }
+});
+
+test('a stalled DNS lookup on a redirect hop is aborted by the deadline into 504', async () => {
+  const OTHER_ORIGIN = 'https://other.test';
+  const seen = [];
+  const upstream = createServer((req, res) => {
+    seen.push(req.url);
+    res.writeHead(302, { location: OTHER_ORIGIN + '/hop' });
+    res.end();
+  });
+  const base = await listen(upstream);
+  const lookup = host =>
+    host === 'example.test'
+      ? Promise.resolve([{ address: '93.184.216.34', family: 4 }])
+      : new Promise(() => {});
+  const proxy = createServer((req, res) =>
+    serveAidoku(req, res, {
+      fetchImpl: publicFetch([TEST_ORIGIN, OTHER_ORIGIN], base),
+      lookup,
+      deadlineMs: 120,
+    }),
+  );
+  const origin = await listen(proxy);
+  try {
+    const started = Date.now();
+    const response = await fetch(origin + route(TEST_ORIGIN + '/start'));
+    assert.equal(response.status, 504);
+    assert.equal(await response.text(), JSON.stringify({ error: 'upstream timed out' }));
+    assert.ok(Date.now() - started < 2000, 'a slow redirect hop lookup ends with the proxy deadline');
+    assert.deepEqual(seen, ['/start'], 'the stalled host was never fetched');
+  } finally {
+    await close(proxy);
+    await close(upstream);
+  }
+});
+
 test('production proxy serves /api/aidoku behind the token guard and exposes the final-url header', async () => {
   const reserved = createServer();
   const proxyBase = await listen(reserved);

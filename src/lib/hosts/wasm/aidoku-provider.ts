@@ -34,9 +34,13 @@ function nonEmpty(value: string | null | undefined): string | undefined {
   return typeof value === "string" && value !== "" ? value : undefined;
 }
 
-function seriesOf(manga: AidokuManga, image: (url: string) => string): Series {
+function seriesOf(
+  packageId: string,
+  manga: AidokuManga,
+  image: (url: string) => string,
+): Series {
   const series: Series = {
-    id: joinId(KIND, manga.key),
+    id: joinId(KIND, `${packageId}:${manga.key}`),
     provider: KIND,
     title: manga.title,
   };
@@ -55,6 +59,10 @@ export function createAidokuProvider(options: AidokuProviderOptions): SourceProv
   const { packageId, info, runtime } = options;
   const image = options.image ?? proxiedImage;
   const sourceId = joinId(KIND, packageId);
+  const seriesPrefix = `${sourceId}:`;
+  // Each package boots its own wasm, so ids must name their package or `providerFor` and `search`
+  // would hand one package's source or series to another package's worker.
+  const owns = (id: string): boolean => id === sourceId || id.startsWith(seriesPrefix);
 
   const unsupported = (operation: string): Promise<never> =>
     Promise.reject(
@@ -65,6 +73,7 @@ export function createAidokuProvider(options: AidokuProviderOptions): SourceProv
     kind: KIND,
     // No server progress mirror yet; this app's own database is the only writer.
     ownsProgress: true,
+    owns,
 
     sources: async (): Promise<Source[]> => {
       const source: Source = {
@@ -83,10 +92,13 @@ export function createAidokuProvider(options: AidokuProviderOptions): SourceProv
     latest: () => unsupported("latest"),
 
     search: async (id, query, page, _filters): Promise<Paged<Series>> => {
-      nativeId(id, KIND);
+      const native = nativeId(id, KIND);
+      if (!owns(id) || native !== packageId) {
+        throw new Error(`${id} is not a source from ${packageId}`);
+      }
       const result = await runtime.search(query, page);
       return paged(
-        result.entries.map((manga) => seriesOf(manga, image)),
+        result.entries.map((manga) => seriesOf(packageId, manga, image)),
         result.hasNext,
       );
     },

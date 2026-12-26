@@ -46,6 +46,7 @@ import {
 import {
   aidokuWorkerConfig,
   openAidokuWorker,
+  requireAidokuTransport,
 } from "../lib/extensions/worker/aidoku-runtime";
 import type { WorkerLike } from "../lib/extensions/worker/portable-worker";
 
@@ -558,6 +559,9 @@ export async function openLibraryProfile(options: OpenProfileOptions = {}): Prom
       return row;
     },
     async installAidoku(input): Promise<InstalledExtension> {
+      // A packaged app has no local API server behind `/api/aidoku`; refuse before unpacking or
+      // persisting a row whose searches could never fetch anything.
+      requireAidokuTransport();
       // Validate and unpack before touching any runtime or row: a bad archive must not cost the
       // working install.
       const pkg = validateAidokuPackage(input.aix);
@@ -676,6 +680,7 @@ export async function openLibraryProfile(options: OpenProfileOptions = {}): Prom
         (row) => row.extensionId === extensionId && row.aidoku !== undefined,
       );
       if (aidokuLeaving?.aidoku !== undefined) {
+        if (enabled) requireAidokuTransport();
         await store.putExtension({ ...aidokuLeaving, enabled });
         const live = registry.aidoku.get(aidokuLeaving.packageId);
         if (!enabled) {

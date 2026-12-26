@@ -635,7 +635,7 @@ const server = createServer((request, response) => {
     // "Failed to fetch", with nothing in the server log.
     response.setHeader(
       "Access-Control-Allow-Headers",
-      "content-type, x-hardlytracking-token, x-hardlytracking-session, x-hardlytracking-cookies, x-hardlytracking-user-agent, source-base-url, x-mangayomi-webview-port",
+      "content-type, x-hardlytracking-token, x-hardlytracking-session, x-hardlytracking-cookies, x-hardlytracking-user-agent, source-base-url, x-mangayomi-webview-port, x-aidoku-headers",
     );
     // DELETE and PATCH are how a phone uninstalls and disables a PC's extension; a preflight that
     // does not list them is a request the browser never sends.

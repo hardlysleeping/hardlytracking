@@ -16,6 +16,7 @@ import { downloadPaperbackSource } from "../lib/hosts/runners/paperback/install"
 import { isPinnedRepo } from "../lib/extensions/pinned-repo";
 import { downloadPortableSource } from "../lib/extensions/portable-install";
 import { downloadAidokuPackage } from "../lib/extensions/aidoku-install";
+import { requireAidokuTransport } from "../lib/extensions/worker/aidoku-runtime";
 import { listDeviceExtensions, readDeviceExtensionApk } from "../lib/extensions/device";
 import {
   downloadsWriter,
@@ -704,6 +705,7 @@ class LibraryState {
    */
   async installAidokuEntry(entry: ExtensionEntry, repoUrl: string): Promise<InstalledExtension> {
     if (this.profile === null) throw new Error(this.notOpenMessage);
+    requireAidokuTransport();
     const profile = this.profile;
     const aix = await downloadAidokuPackage(entry);
     if (this.profile !== profile) throw new Error("The library changed before the extension could be installed.");

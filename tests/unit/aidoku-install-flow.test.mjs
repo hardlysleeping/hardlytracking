@@ -32,6 +32,25 @@ const searchHtml = readFileSync(fixture("aasq-search.html"), "utf8");
 const workerFixture = JSON.parse(readFileSync(fixture("worker-result.json"), "utf8")).worker;
 const encoder = new TextEncoder();
 
+async function withLocalServer(run) {
+  const previousLocation = globalThis.location;
+  const previousStorage = globalThis.localStorage;
+  globalThis.location = { protocol: "http:", origin: "http://device.test", href: "http://device.test/" };
+  globalThis.localStorage = {
+    getItem: () => null,
+    setItem() {},
+    removeItem() {},
+  };
+  try {
+    return await run();
+  } finally {
+    if (previousLocation === undefined) delete globalThis.location;
+    else globalThis.location = previousLocation;
+    if (previousStorage === undefined) delete globalThis.localStorage;
+    else globalThis.localStorage = previousStorage;
+  }
+}
+
 function base64(bytes) {
   let binary = "";
   for (const byte of bytes) binary += String.fromCharCode(byte);
@@ -96,47 +115,39 @@ function sourceRow(pkg) {
 }
 
 test("an Aidoku row restores through the registry and searches the real wasm against fixture HTML", async () => {
-  const pkg = validateAidokuPackage(aix);
-  const row = sourceRow(pkg);
-
-  const store = new LibraryStore(memoryDatabase());
-  await store.putExtension(row);
-
   const core = spawnCore();
-  const set = await createProviders({
-    store,
-    localFirst: true,
-    mihonBase: null,
-    dalvikBase: null,
-    aidokuSpawn: () => core.worker,
-  });
+  await withLocalServer(async () => {
+    const pkg = validateAidokuPackage(aix);
+    const row = sourceRow(pkg);
 
-  assert.equal(set.aidoku.size, 1);
-  assert.deepEqual(set.warnings, []);
-  const provider = providerFor(set.providers, "aidoku:ar.aasq");
-  assert.ok(provider);
-  assert.equal(provider.kind, "aidoku");
+    const store = new LibraryStore(memoryDatabase());
+    await store.putExtension(row);
 
-  assert.deepEqual(await provider.sources(), [
-    {
-      id: "aidoku:ar.aasq",
-      provider: "aidoku",
-      name: "3asq",
-      lang: "ar",
-      baseUrl: "https://3asq.online",
-      nsfw: false,
-    },
-  ]);
+    const set = await createProviders({
+      store,
+      localFirst: true,
+      mihonBase: null,
+      dalvikBase: null,
+      aidokuSpawn: () => core.worker,
+    });
 
-  const previousLocation = globalThis.location;
-  const previousStorage = globalThis.localStorage;
-  globalThis.location = { protocol: "http:", origin: "http://device.test", href: "http://device.test/" };
-  globalThis.localStorage = {
-    getItem: () => null,
-    setItem() {},
-    removeItem() {},
-  };
-  try {
+    assert.equal(set.aidoku.size, 1);
+    assert.deepEqual(set.warnings, []);
+    const provider = providerFor(set.providers, "aidoku:ar.aasq");
+    assert.ok(provider);
+    assert.equal(provider.kind, "aidoku");
+
+    assert.deepEqual(await provider.sources(), [
+      {
+        id: "aidoku:ar.aasq",
+        provider: "aidoku",
+        name: "3asq",
+        lang: "ar",
+        baseUrl: "https://3asq.online",
+        nsfw: false,
+      },
+    ]);
+
     const page = await provider.search("aidoku:ar.aasq", "naruto", 1);
     assert.equal(page.hasNext, false);
     assert.equal(page.items.length, 3);
@@ -145,7 +156,7 @@ test("an Aidoku row restores through the registry and searches the real wasm aga
     assert.deepEqual(
       page.items.map((series) => ({ id: series.id, provider: series.provider, title: series.title })),
       expected.map((entry) => ({
-        id: `aidoku:${entry.key}`,
+        id: `aidoku:ar.aasq:${entry.key}`,
         provider: "aidoku",
         title: entry.title,
       })),
@@ -155,13 +166,8 @@ test("an Aidoku row restores through the registry and searches the real wasm aga
       expected.map((entry) => `/api/img?url=${encodeURIComponent(entry.cover)}`),
     );
     assert.equal(page.items[0].title, "Naruto – Digital Colored");
-    assert.equal(page.items[2].id, "aidoku:/manga/naruto/");
-  } finally {
-    if (previousLocation === undefined) delete globalThis.location;
-    else globalThis.location = previousLocation;
-    if (previousStorage === undefined) delete globalThis.localStorage;
-    else globalThis.localStorage = previousStorage;
-  }
+    assert.equal(page.items[2].id, "aidoku:ar.aasq:/manga/naruto/");
+  });
 
   assert.equal(core.requests.length, 1, "no live network: the stand-in received the one search request");
   assert.equal(core.requests[0].req.url, "https://3asq.online/?s=naruto&post_type=wp-manga");
@@ -185,42 +191,44 @@ test("downloadAidokuPackage and profile.installAidoku wire a repository entry in
   assert.deepEqual(seen, ["https://repo.test/ar.aasq-v3.aix"]);
 
   const core = spawnCore();
-  const profile = await openLibraryProfile({
-    database: memoryDatabase(),
-    localFirst: true,
-    mihonBase: null,
-    dalvikBase: null,
-    aidokuSpawn: () => core.worker,
-  });
-  const row = await profile.installAidoku({
-    aix: downloaded,
-    name: "3asq (repo)",
-    iconUrl: "https://repo.test/icon.png",
-    repoUrl: "https://repo.test/index.min.json",
-    versionName: "3.1",
-    versionCode: 31,
-  });
+  await withLocalServer(async () => {
+    const profile = await openLibraryProfile({
+      database: memoryDatabase(),
+      localFirst: true,
+      mihonBase: null,
+      dalvikBase: null,
+      aidokuSpawn: () => core.worker,
+    });
+    const row = await profile.installAidoku({
+      aix: downloaded,
+      name: "3asq (repo)",
+      iconUrl: "https://repo.test/icon.png",
+      repoUrl: "https://repo.test/index.min.json",
+      versionName: "3.1",
+      versionCode: 31,
+    });
 
-  assert.equal(row.extensionId, "aidoku:ar.aasq");
-  assert.equal(row.name, "3asq (repo)");
-  assert.equal(row.iconUrl, "https://repo.test/icon.png");
-  assert.equal(row.repoUrl, "https://repo.test/index.min.json");
-  assert.equal(row.versionName, "3.1");
-  assert.equal(row.versionCode, 31);
-  assert.deepEqual(row.sources, [{ id: "ar.aasq", name: "3asq", lang: "ar" }]);
-  assert.equal((await profile.store.getExtension("aidoku:ar.aasq"))?.aidoku?.wasm.byteLength, 247_120);
-  const provider = profile.providers.find((candidate) => candidate.kind === "aidoku");
-  assert.ok(provider);
-  assert.deepEqual(await provider.sources(), [
-    {
-      id: "aidoku:ar.aasq",
-      provider: "aidoku",
-      name: "3asq",
-      lang: "ar",
-      baseUrl: "https://3asq.online",
-      nsfw: false,
-    },
-  ]);
+    assert.equal(row.extensionId, "aidoku:ar.aasq");
+    assert.equal(row.name, "3asq (repo)");
+    assert.equal(row.iconUrl, "https://repo.test/icon.png");
+    assert.equal(row.repoUrl, "https://repo.test/index.min.json");
+    assert.equal(row.versionName, "3.1");
+    assert.equal(row.versionCode, 31);
+    assert.deepEqual(row.sources, [{ id: "ar.aasq", name: "3asq", lang: "ar" }]);
+    assert.equal((await profile.store.getExtension("aidoku:ar.aasq"))?.aidoku?.wasm.byteLength, 247_120);
+    const provider = profile.providers.find((candidate) => candidate.kind === "aidoku");
+    assert.ok(provider);
+    assert.deepEqual(await provider.sources(), [
+      {
+        id: "aidoku:ar.aasq",
+        provider: "aidoku",
+        name: "3asq",
+        lang: "ar",
+        baseUrl: "https://3asq.online",
+        nsfw: false,
+      },
+    ]);
+  });
 });
 
 test("the install branch routes Aidoku before the Dalvik host and APK download", async () => {
@@ -249,6 +257,10 @@ test("the install branch routes Aidoku before the Dalvik host and APK download",
   const body = library.slice(installAidoku, end);
   assert.match(body, /if \(this\.profile === null\) throw new Error\(this\.notOpenMessage\)/);
   assert.match(body, /const profile = this\.profile;/);
+  const transport = body.indexOf("requireAidokuTransport();");
+  const download = body.indexOf("const aix = await downloadAidokuPackage(entry);");
+  assert.ok(transport >= 0, "the packaged-build transport check is present");
+  assert.ok(transport < download, "the transport check runs before downloading the package");
   assert.match(body, /const aix = await downloadAidokuPackage\(entry\);/);
   assert.match(body, /if \(this\.profile !== profile\) throw new Error\("The library changed before the extension could be installed\."\)/);
   assert.match(body, /profile\.installAidoku\(\{/);

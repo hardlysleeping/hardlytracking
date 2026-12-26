@@ -8,7 +8,7 @@
  */
 import type { AidokuSourceInfo } from "../../hosts/wasm/aidoku-package";
 import type { AidokuMangaPageResult } from "../../hosts/wasm/postcard";
-import { apiUrl, hostToken } from "../../host";
+import { apiUrl, hasLocalServer, hostToken } from "../../host";
 import type { WorkerLike } from "./portable-worker";
 import {
   AIDOKU_CALL_DEADLINE_MS,
@@ -31,6 +31,15 @@ export interface AidokuRuntime {
   packageId: string;
   search(query: string, page: number): Promise<AidokuMangaPageResult>;
   close(): void;
+}
+
+/** The refusal when this build has no server that can answer `/api/aidoku`. */
+export const AIDOKU_TRANSPORT_UNAVAILABLE =
+  "Aidoku sources need the app's own /api/aidoku proxy, but this build has no local server to provide it. Open HardlyTracking from the desktop app or an http(s) server to use Aidoku sources.";
+
+/** Refuse aidoku work on a packaged build whose origin has no `/api/aidoku` handler. */
+export function requireAidokuTransport(): void {
+  if (!hasLocalServer()) throw new Error(AIDOKU_TRANSPORT_UNAVAILABLE);
 }
 
 /** The Worker config for an Aidoku source: this origin's proxy plus the paired-host token. */

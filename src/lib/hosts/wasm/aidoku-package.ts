@@ -10,6 +10,23 @@ import { unzipSync } from "fflate";
 
 const PREFIX = "not an Aidoku package: ";
 
+/** Largest `Payload/main.wasm` this app will inflate from an `.aix` archive. */
+export const AIDOKU_WASM_MAX_BYTES = 24 * 1024 * 1024;
+/** Largest JSON payload (`source.json` or `filters.json`) this app will inflate. */
+export const AIDOKU_JSON_MAX_BYTES = 2 * 1024 * 1024;
+/** Combined cap for the payload entries an `.aix` may contribute. */
+export const AIDOKU_UNPACKED_MAX_BYTES = 27 * 1024 * 1024;
+
+const PAYLOAD_LIMITS: Readonly<Record<string, number>> = {
+  "Payload/main.wasm": AIDOKU_WASM_MAX_BYTES,
+  "Payload/source.json": AIDOKU_JSON_MAX_BYTES,
+  "Payload/filters.json": AIDOKU_JSON_MAX_BYTES,
+};
+
+function isZipSize(value: unknown): value is number {
+  return typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
+}
+
 export interface AidokuSourceInfo {
   id: string;
   name: string;
@@ -94,19 +111,75 @@ export function parseSourceInfo(text: string): AidokuSourceInfo {
 export function unpackAidokuPackage(aix: Uint8Array): AidokuPackage {
   if (aix.length === 0) throw packageError("the archive is empty");
 
+  // Filter before fflate inflates anything: unrecognized entries (icons, assets) are never
+  // decompressed, and selected payload entries are bounded both individually and together.
+  // fflate preallocates `out: new Uint8Array(originalSize)`, so these checks run using only the
+  // central-directory sizes before a single byte is inflated.
+  let refusal: string | undefined;
+  let total = 0;
+  const filter = (entry: {
+    name: string;
+    size: number;
+    originalSize: number;
+    compression: number;
+  }): boolean => {
+    const limit = PAYLOAD_LIMITS[entry.name];
+    if (limit === undefined) return false;
+    if (refusal !== undefined) return false;
+    const { name, size, originalSize, compression } = entry;
+    if (!isZipSize(size) || !isZipSize(originalSize) || size > aix.length) {
+      refusal = `${name} has an invalid size`;
+      return false;
+    }
+    if (compression !== 0 && compression !== 8) {
+      refusal = `${name} uses unsupported compression method ${compression}`;
+      return false;
+    }
+    if (compression === 0 && size !== originalSize) {
+      refusal = `${name} has inconsistent stored sizes`;
+      return false;
+    }
+    if (
+      compression === 8 &&
+      size > originalSize + Math.ceil(originalSize / 65_535) * 5 + 1024
+    ) {
+      refusal = `${name}'s compressed size does not match its declared size`;
+      return false;
+    }
+    if (originalSize > limit) {
+      refusal = `${name} is ${originalSize} bytes, over the ${limit}-byte limit`;
+      return false;
+    }
+    if (total + originalSize > AIDOKU_UNPACKED_MAX_BYTES) {
+      refusal = `the unpacked Aidoku package would exceed the ${AIDOKU_UNPACKED_MAX_BYTES}-byte limit`;
+      return false;
+    }
+    total += originalSize;
+    return true;
+  };
+
   let files: Record<string, Uint8Array>;
   try {
-    files = unzipSync(aix);
+    files = unzipSync(aix, { filter });
   } catch (error) {
     throw packageError("the archive could not be read as a zip", error);
   }
+  if (refusal !== undefined) throw packageError(refusal);
 
   const wasm = files["Payload/main.wasm"];
   if (wasm === undefined) throw packageError("missing Payload/main.wasm");
   if (wasm.length === 0) throw packageError("Payload/main.wasm is empty");
+  if (wasm.length > AIDOKU_WASM_MAX_BYTES) {
+    throw packageError(`Payload/main.wasm is ${wasm.length} bytes, over the ${AIDOKU_WASM_MAX_BYTES}-byte limit`);
+  }
 
   const sourceBytes = files["Payload/source.json"];
   if (sourceBytes === undefined) throw packageError("missing Payload/source.json");
+  if (sourceBytes.length > AIDOKU_JSON_MAX_BYTES) {
+    throw packageError(
+      `Payload/source.json is ${sourceBytes.length} bytes, over the ${AIDOKU_JSON_MAX_BYTES}-byte limit`,
+    );
+  }
   let sourceText: string;
   try {
     sourceText = new TextDecoder("utf-8", { fatal: true }).decode(sourceBytes);
@@ -118,6 +191,11 @@ export function unpackAidokuPackage(aix: Uint8Array): AidokuPackage {
   let filters: unknown[] | null = null;
   const filterBytes = files["Payload/filters.json"];
   if (filterBytes !== undefined) {
+    if (filterBytes.length > AIDOKU_JSON_MAX_BYTES) {
+      throw packageError(
+        `Payload/filters.json is ${filterBytes.length} bytes, over the ${AIDOKU_JSON_MAX_BYTES}-byte limit`,
+      );
+    }
     let parsed: unknown;
     try {
       parsed = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(filterBytes));
@@ -126,6 +204,13 @@ export function unpackAidokuPackage(aix: Uint8Array): AidokuPackage {
     }
     if (!Array.isArray(parsed)) throw packageError("Payload/filters.json is not an array");
     filters = parsed;
+  }
+
+  const unpacked = wasm.length + sourceBytes.length + (filterBytes?.length ?? 0);
+  if (unpacked > AIDOKU_UNPACKED_MAX_BYTES) {
+    throw packageError(
+      `the unpacked Aidoku package is over the ${AIDOKU_UNPACKED_MAX_BYTES}-byte limit`,
+    );
   }
 
   return { wasm, info, filters };

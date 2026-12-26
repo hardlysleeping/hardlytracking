@@ -17,7 +17,12 @@ import { repoProxyUrl } from "./repository";
 import type { ExtensionEntry } from "./index";
 import { unpackAidokuPackage, type AidokuPackage, type AidokuSourceInfo } from "../hosts/wasm/aidoku-package";
 import { missingImports } from "../hosts/wasm/abi";
-import { aidokuWorkerConfig, openAidokuWorker, type AidokuRuntime } from "./worker/aidoku-runtime";
+import {
+  aidokuWorkerConfig,
+  openAidokuWorker,
+  requireAidokuTransport,
+  type AidokuRuntime,
+} from "./worker/aidoku-runtime";
 import type { WorkerLike } from "./worker/portable-worker";
 
 /** The largest `.aix` this app will download and keep. */
@@ -106,6 +111,7 @@ export async function aidokuRuntimeFromRow(
   spawn?: () => WorkerLike,
 ): Promise<AidokuRuntime | null> {
   if (row.aidoku === undefined) return null;
+  requireAidokuTransport();
   return openAidokuWorker({
     packageId: row.packageId,
     wasm: await storedWasm(row.aidoku.wasm),

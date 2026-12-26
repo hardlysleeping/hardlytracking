@@ -6,7 +6,7 @@
  * worker/provider per package the same way it does for portable packages and JavaScript runners.
  */
 import assert from "node:assert/strict";
-import test from "node:test";
+import test, { afterEach, beforeEach } from "node:test";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { zipSync, strToU8 } from "fflate";
@@ -14,6 +14,7 @@ import { zipSync, strToU8 } from "fflate";
 import { memoryDatabase } from "../../src/lib/db/open.ts";
 import { openLibraryProfile } from "../../src/api/profile.ts";
 import { AIDOKU_PROTOCOL } from "../../src/lib/extensions/worker/aidoku-protocol.ts";
+import { AIDOKU_TRANSPORT_UNAVAILABLE } from "../../src/lib/extensions/worker/aidoku-runtime.ts";
 import {
   AIDOKU_PACKAGE_LIMIT_BYTES,
   aidokuExtensionId,
@@ -98,6 +99,23 @@ function workerFactory(loadAt = () => "ready") {
   };
   return { workers, spawn };
 }
+
+const LOCAL_SERVER = { protocol: "http:", origin: "http://device.test", href: "http://device.test/" };
+const PACKAGED_BUILD = {
+  protocol: "capacitor:",
+  origin: "capacitor://localhost",
+  href: "capacitor://localhost/",
+};
+
+let savedLocation;
+beforeEach(() => {
+  savedLocation = globalThis.location;
+  globalThis.location = LOCAL_SERVER;
+});
+afterEach(() => {
+  if (savedLocation === undefined) delete globalThis.location;
+  else globalThis.location = savedLocation;
+});
 
 async function openProfile(aidokuSpawn) {
   return openLibraryProfile({
@@ -232,6 +250,31 @@ test("validateAidokuPackage accepts the real v3 package and names every refusal"
       return true;
     },
   );
+});
+
+test("Aidoku install, enable and runtime boot are refused when the build has no local proxy", async () => {
+  const factory = workerFactory();
+  const profile = await openProfile(factory.spawn);
+  const installed = await profile.installAidoku({ aix, name: "Disabled", enabled: false });
+  assert.equal(installed.enabled, false);
+  assert.equal(factory.workers.length, 1);
+  assert.equal(factory.workers[0].terminated, true);
+  assert.equal(profile.providers.filter((provider) => provider.kind === "aidoku").length, 0);
+
+  globalThis.location = PACKAGED_BUILD;
+  const refused = (error) => {
+    assert.equal(error.message, AIDOKU_TRANSPORT_UNAVAILABLE);
+    return true;
+  };
+  await assert.rejects(() => profile.installAidoku({ aix, name: "Packaged" }), refused);
+  await assert.rejects(
+    () => profile.setExtensionEnabled(installed.extensionId, true),
+    refused,
+  );
+  await assert.rejects(() => aidokuRuntimeFromRow(installed, factory.spawn), refused);
+  assert.equal(factory.workers.length, 1, "a refused call must not spawn a worker");
+  assert.equal((await profile.store.getExtension(installed.extensionId))?.enabled, false);
+  assert.equal(profile.providers.filter((provider) => provider.kind === "aidoku").length, 0);
 });
 
 test("aidokuRow maps bare source ids and aidokuRuntimeFromRow boots only an Aidoku row", async () => {
