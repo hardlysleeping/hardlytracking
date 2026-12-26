@@ -102,6 +102,10 @@ export async function serveAidoku(request, response, options = {}) {
     typeof options.deadlineMs === "number" && options.deadlineMs > 0
       ? options.deadlineMs
       : AIDOKU_DEADLINE_MS;
+  // Test-only seam: production passes nothing and uses the real fetch. It lets the HTTP
+  // tests drive a real local upstream through a public-looking origin without weakening
+  // the privateHost guard or exposing any guard-disabling switch to the running server.
+  const doFetch = options.fetchImpl ?? globalThis.fetch;
   const controller = new AbortController();
   let timedOut = false;
   const timer = setTimeout(() => {
@@ -110,7 +114,7 @@ export async function serveAidoku(request, response, options = {}) {
   }, deadlineMs);
 
   try {
-    const upstream = await fetch(target.url, {
+    const upstream = await doFetch(target.url, {
       method,
       headers,
       body: payload,

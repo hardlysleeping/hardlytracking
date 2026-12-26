@@ -13,12 +13,12 @@ import {
   aidokuTarget,
   serveAidoku,
 } from '../../server/aidoku-proxy.mjs';
+import { publicFetch } from '../fixtures/aidoku-test-fetch.mjs';
 
-// The proxy refuses loopback and private addresses, including 127.0.0.1 and localhost.
-// `[::ffff:7f00:1]` is the IPv4-mapped IPv6 spelling of 127.0.0.1: it reaches the local
-// upstream but is not caught by the existing `privateHost()` guard, so the HTTP tests can
-// exercise the forwarding path against a server this process owns.
-const alias = port => `http://[::ffff:7f00:1]:${port}`;
+// The guard stays strict (no loopback/private targets). Tests pass a public-looking origin
+// and the test-only fetch adapter maps it to the local upstream server, so every request
+// still goes through the real HTTP server and the real production code path.
+const TEST_ORIGIN = 'https://example.test';
 const route = upstreamUrl => '/api/aidoku?url=' + encodeURIComponent(upstreamUrl);
 
 async function listen(server) {
@@ -29,6 +29,10 @@ async function listen(server) {
 async function close(server) {
   server.closeAllConnections();
   await new Promise(resolve => server.close(resolve));
+}
+function proxyServer(upstreamBase, options = {}) {
+  const fetchImpl = publicFetch(TEST_ORIGIN, upstreamBase);
+  return createServer((req, res) => serveAidoku(req, res, { fetchImpl, ...options }));
 }
 
 test('aidokuTarget validates scheme, host and method', () => {
@@ -44,11 +48,28 @@ test('aidokuTarget validates scheme, host and method', () => {
     url: 'http://example.com/api',
     method: 'POST',
   });
+  assert.deepEqual(aidokuTarget('https://example.test/search?q=naruto'), {
+    url: 'https://example.test/search?q=naruto',
+    method: 'GET',
+  });
 
   for (const bad of [null, '', 'not a url', '/relative/path', 'ftp://example.com/file', 'javascript:alert(1)']) {
     assert.equal(aidokuTarget(bad).status, 400, String(bad));
   }
-  for (const host of ['http://127.0.0.1/x', 'http://localhost/x', 'http://192.168.1.5/', 'http://10.0.0.2/', 'http://172.16.0.1/', 'http://[::1]/', 'http://reader.local/', 'http://169.254.169.254/']) {
+  for (const host of [
+    'http://127.0.0.1/x',
+    'http://localhost/x',
+    'http://192.168.1.5/',
+    'http://10.0.0.2/',
+    'http://172.16.0.1/',
+    'http://[::1]/',
+    'http://reader.local/',
+    'http://169.254.169.254/',
+    'http://[::ffff:7f00:1]:1234/x',
+    'http://[::ffff:127.0.0.1]/x',
+    'http://[::ffff:10.0.0.1]/',
+    'http://[::ffff:c0a8:101]/',
+  ]) {
     assert.equal(aidokuTarget(host).status, 403, host);
   }
   assert.equal(aidokuTarget('https://example.com/', 'PUT').status, 405);
@@ -63,11 +84,10 @@ test('GET forwards the target and returns status, body, content type and final U
     res.end('<html><body>search results</body></html>');
   });
   const base = await listen(upstream);
-  const port = new URL(base).port;
-  const proxy = createServer(serveAidoku);
+  const proxy = proxyServer(base);
   const origin = await listen(proxy);
   try {
-    const target = alias(port) + '/search?q=naruto&page=1';
+    const target = TEST_ORIGIN + '/search?q=naruto&page=1';
     const response = await fetch(origin + route(target), {
       headers: { accept: 'text/html', 'user-agent': 'AidokuTest/1.0' },
     });
@@ -75,19 +95,13 @@ test('GET forwards the target and returns status, body, content type and final U
     assert.equal(response.headers.get('content-type'), 'text/html; charset=utf-8');
     assert.equal(response.headers.get('cache-control'), 'no-store');
     assert.equal(response.headers.get('content-length'), String('<html><body>search results</body></html>'.length));
-    assert.equal(
-      decodeURIComponent(response.headers.get('x-aidoku-final-url')),
-      target,
-    );
+    assert.equal(decodeURIComponent(response.headers.get('x-aidoku-final-url')), target);
     assert.equal(await response.text(), '<html><body>search results</body></html>');
     assert.equal(seen.length, 1);
     assert.equal(seen[0].url, '/search?q=naruto&page=1');
     assert.equal(seen[0].method, 'GET');
     assert.equal(seen[0].headers['user-agent'], 'AidokuTest/1.0');
     assert.equal(seen[0].headers.accept, 'text/html');
-    // A missing UA gets the proxy's default rather than Node's `node` UA.
-    assert.ok(seen[0].headers['user-agent']);
-    assert.notEqual(seen[0].headers['user-agent'], 'node');
   } finally {
     await close(proxy);
     await close(upstream);
@@ -102,13 +116,12 @@ test('missing user agent upstream gets a default upstream UA', async () => {
     res.end('ok');
   });
   const base = await listen(upstream);
-  const port = new URL(base).port;
-  const proxy = createServer(serveAidoku);
+  const proxy = proxyServer(base);
   const origin = await listen(proxy);
   try {
-    // fetch always sends its own user-agent, so replace it with an empty value which the
-    // proxy treats as missing (headers with empty values are not forwarded).
-    const response = await fetch(origin + route(alias(port) + '/ua'), { headers: { 'user-agent': '' } });
+    // fetch always sends its own user-agent, so pass an empty value which the proxy treats
+    // as missing (empty header values are not forwarded).
+    const response = await fetch(origin + route(TEST_ORIGIN + '/ua'), { headers: { 'user-agent': '' } });
     assert.equal(response.status, 200);
     assert.ok(seenUa && seenUa !== 'node', `default UA was ${seenUa}`);
   } finally {
@@ -127,11 +140,10 @@ test('POST forwards body and allow-listed headers, dropping everything else', as
     res.end('{"ok":true}');
   });
   const base = await listen(upstream);
-  const port = new URL(base).port;
-  const proxy = createServer(serveAidoku);
+  const proxy = proxyServer(base);
   const origin = await listen(proxy);
   try {
-    const response = await fetch(origin + route(alias(port) + '/api'), {
+    const response = await fetch(origin + route(TEST_ORIGIN + '/api'), {
       method: 'POST',
       headers: {
         'content-type': 'application/json',
@@ -175,6 +187,8 @@ test('bad targets, bad methods and private hosts are refused with the documented
     assert.equal((await fetch(origin + route('http://127.0.0.1:1/x'))).status, 403);
     assert.equal((await fetch(origin + route('http://localhost/x'))).status, 403);
     assert.equal((await fetch(origin + route('http://192.168.1.5/'))).status, 403);
+    assert.equal((await fetch(origin + route('http://[::ffff:7f00:1]:1/x'))).status, 403);
+    assert.equal((await fetch(origin + route('http://[::ffff:127.0.0.1]/x'))).status, 403);
     assert.equal((await fetch(origin + route('https://example.com/'), { method: 'PUT', body: 'x' })).status, 405);
   } finally {
     await close(proxy);
@@ -186,12 +200,11 @@ test('a slow upstream ends in 504 using an injected deadline', async () => {
     // Never answer; the socket stays open until the proxy aborts it.
   });
   const base = await listen(upstream);
-  const port = new URL(base).port;
-  const proxy = createServer((req, res) => serveAidoku(req, res, { deadlineMs: 150 }));
+  const proxy = proxyServer(base, { deadlineMs: 150 });
   const origin = await listen(proxy);
   try {
     const started = Date.now();
-    const response = await fetch(origin + route(alias(port) + '/slow'));
+    const response = await fetch(origin + route(TEST_ORIGIN + '/slow'));
     assert.equal(response.status, 504);
     assert.ok(Date.now() - started < 5000);
   } finally {
@@ -206,11 +219,10 @@ test('an oversized response is refused with 413', async () => {
     res.end(Buffer.alloc(AIDOKU_RESPONSE_MAX_BYTES + 1));
   });
   const base = await listen(upstream);
-  const port = new URL(base).port;
-  const proxy = createServer(serveAidoku);
+  const proxy = proxyServer(base);
   const origin = await listen(proxy);
   try {
-    const response = await fetch(origin + route(alias(port) + '/big'));
+    const response = await fetch(origin + route(TEST_ORIGIN + '/big'));
     assert.equal(response.status, 413);
     await response.arrayBuffer();
   } finally {
@@ -226,11 +238,10 @@ test('an oversized request body is refused with 413', async () => {
     res.end('too late');
   });
   const base = await listen(upstream);
-  const port = new URL(base).port;
-  const proxy = createServer(serveAidoku);
+  const proxy = proxyServer(base);
   const origin = await listen(proxy);
   try {
-    const response = await fetch(origin + route(alias(port) + '/upload'), {
+    const response = await fetch(origin + route(TEST_ORIGIN + '/upload'), {
       method: 'POST',
       headers: { 'content-type': 'application/octet-stream' },
       body: Buffer.alloc(AIDOKU_REQUEST_MAX_BYTES + 1),
@@ -255,15 +266,13 @@ test('redirects are followed and the final URL is reported', async () => {
     res.end('landed');
   });
   const base = await listen(upstream);
-  const port = new URL(base).port;
-  const proxy = createServer(serveAidoku);
+  const proxy = proxyServer(base);
   const origin = await listen(proxy);
   try {
-    const response = await fetch(origin + route(alias(port) + '/start'));
+    const response = await fetch(origin + route(TEST_ORIGIN + '/start'));
     assert.equal(response.status, 200);
     assert.equal(await response.text(), 'landed');
-    const finalUrl = decodeURIComponent(response.headers.get('x-aidoku-final-url'));
-    assert.equal(finalUrl, alias(port) + '/final?a=1');
+    assert.equal(decodeURIComponent(response.headers.get('x-aidoku-final-url')), TEST_ORIGIN + '/final?a=1');
   } finally {
     await close(proxy);
     await close(upstream);
@@ -274,12 +283,11 @@ test('a fetch error is reported as 502', async () => {
   // Reserve a port, close the listener, then ask the proxy to fetch it: connection refused.
   const reserve = createServer();
   const base = await listen(reserve);
-  const port = new URL(base).port;
   await close(reserve);
-  const proxy = createServer(serveAidoku);
+  const proxy = proxyServer(base);
   const origin = await listen(proxy);
   try {
-    const response = await fetch(origin + route(alias(port) + '/unreachable'));
+    const response = await fetch(origin + route(TEST_ORIGIN + '/unreachable'));
     assert.equal(response.status, 502);
     await response.text();
   } finally {
@@ -293,23 +301,29 @@ test('production proxy serves /api/aidoku behind the token guard and exposes the
   const proxyPort = new URL(proxyBase).port;
   await close(reserved);
   const state = await mkdtemp(join(tmpdir(), 'ht-aidoku-test-'));
-  const child = spawn(process.execPath, ['server/proxy.mjs'], {
-    cwd: new URL('../..', import.meta.url),
-    env: {
-      ...process.env,
-      PORT: proxyPort,
-      HOST: '127.0.0.1',
-      HARDLYTRACKING_TOKEN: 'aidoku-test-token',
-      HT_STATE_DIR: state,
-    },
-    stdio: ['ignore', 'pipe', 'pipe'],
-  });
   const upstream = createServer((req, res) => {
     res.writeHead(200, { 'content-type': 'text/html' });
     res.end('production ok');
   });
   const upstreamBase = await listen(upstream);
   const upstreamPort = new URL(upstreamBase).port;
+  const child = spawn(
+    process.execPath,
+    ['--import', new URL('../fixtures/aidoku-test-fetch.mjs', import.meta.url).href, 'server/proxy.mjs'],
+    {
+      cwd: new URL('../..', import.meta.url),
+      env: {
+        ...process.env,
+        PORT: proxyPort,
+        HOST: '127.0.0.1',
+        HARDLYTRACKING_TOKEN: 'aidoku-test-token',
+        HT_STATE_DIR: state,
+        AIDOKU_TEST_ORIGIN: TEST_ORIGIN,
+        AIDOKU_TEST_UPSTREAM: upstreamBase,
+      },
+      stdio: ['ignore', 'pipe', 'pipe'],
+    },
+  );
   try {
     await Promise.race([
       new Promise((resolve, reject) => {
@@ -325,7 +339,7 @@ test('production proxy serves /api/aidoku behind the token guard and exposes the
       }),
     ]);
 
-    const target = alias(upstreamPort) + '/prod?x=1';
+    const target = TEST_ORIGIN + '/prod?x=1';
     const unauthorised = await fetch(proxyBase + route(target));
     assert.equal(unauthorised.status, 401);
 
@@ -334,6 +348,12 @@ test('production proxy serves /api/aidoku behind the token guard and exposes the
     assert.equal(await authorised.text(), 'production ok');
     assert.equal(decodeURIComponent(authorised.headers.get('x-aidoku-final-url')), target);
     assert.match(authorised.headers.get('access-control-expose-headers') ?? '', /x-aidoku-final-url/i);
+
+    // The running production server still refuses both loopback spellings even with a token.
+    const privateTarget = 'http://127.0.0.1:' + upstreamPort + '/x';
+    assert.equal((await fetch(proxyBase + route(privateTarget) + '&token=aidoku-test-token')).status, 403);
+    const mappedTarget = 'http://[::ffff:7f00:1]:' + upstreamPort + '/x';
+    assert.equal((await fetch(proxyBase + route(mappedTarget) + '&token=aidoku-test-token')).status, 403);
   } finally {
     child.kill('SIGTERM');
     await once(child, 'exit');

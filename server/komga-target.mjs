@@ -14,7 +14,39 @@
  * packaged app talks to those directly.
  */
 
+import { isIP } from "node:net";
+
 const PRIVATE_HOST = /^(localhost|127\.|10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|169\.254\.|100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.)/i;
+
+/** The IPv4 address embedded in an IPv4-mapped IPv6 host, or null for anything else. */
+function mappedIPv4(host) {
+  if (isIP(host) !== 6) return null;
+  let plain = host.split("%")[0].toLowerCase();
+  // A dotted tail is legal in a raw hostname (`::ffff:127.0.0.1`); turn it into two hex groups.
+  const cut = plain.lastIndexOf(":");
+  const tail = plain.slice(cut + 1);
+  if (tail.includes(".")) {
+    const octets = tail.split(".").map(Number);
+    if (octets.length !== 4 || octets.some(o => !Number.isInteger(o) || o < 0 || o > 255)) return null;
+    plain = `${plain.slice(0, cut + 1)}${((octets[0] << 8) | octets[1]).toString(16)}:${((octets[2] << 8) | octets[3]).toString(16)}`;
+  }
+  let parts;
+  if (plain.includes("::")) {
+    const [head, after] = plain.split("::");
+    const left = head ? head.split(":") : [];
+    const right = after ? after.split(":") : [];
+    const missing = 8 - left.length - right.length;
+    if (missing < 0) return null;
+    parts = [...left, ...Array(missing).fill("0"), ...right];
+  } else {
+    parts = plain.split(":");
+  }
+  if (parts.length !== 8) return null;
+  const groups = parts.map(part => parseInt(part, 16));
+  if (groups.some(n => !Number.isFinite(n) || n < 0 || n > 0xffff)) return null;
+  if (groups.slice(0, 5).some(n => n !== 0) || groups[5] !== 0xffff) return null;
+  return `${groups[6] >> 8}.${groups[6] & 255}.${groups[7] >> 8}.${groups[7] & 255}`;
+}
 
 /** Loopback, RFC1918, link-local, CGNAT (tailnet) — and `.local`, which is mDNS on your own LAN. */
 export function privateHost(hostname) {
@@ -22,6 +54,8 @@ export function privateHost(hostname) {
   if (host === "::1" || host === "0.0.0.0") return true;
   if (host.endsWith(".local") || host.endsWith(".internal") || host.endsWith(".lan")) return true;
   if (/^(fc|fd|fe80)/i.test(host)) return true;
+  const mapped = mappedIPv4(host);
+  if (mapped !== null) return privateHost(mapped);
   return PRIVATE_HOST.test(host);
 }
 
