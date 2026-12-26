@@ -21,6 +21,7 @@ import { publicFetch } from '../fixtures/aidoku-test-fetch.mjs';
 const TEST_ORIGIN = 'https://example.test';
 const TEST_IP_ORIGIN = 'http://93.184.216.34';
 const PUBLIC_LOOKUP = async () => [{ address: '93.184.216.34', family: 4 }];
+const envelope = value => Buffer.from(JSON.stringify(value)).toString('base64');
 const route = upstreamUrl => '/api/aidoku?url=' + encodeURIComponent(upstreamUrl);
 
 async function listen(server) {
@@ -134,7 +135,7 @@ test('missing user agent upstream gets a default upstream UA', async () => {
   }
 });
 
-test('POST forwards body and allow-listed headers, dropping everything else', async () => {
+test('POST forwards the body without exposing app cookies, origin or referrer to the source', async () => {
   let seen = null;
   const upstream = createServer(async (req, res) => {
     let body = '';
@@ -168,10 +169,10 @@ test('POST forwards body and allow-listed headers, dropping everything else', as
     assert.equal(seen.body, '{"query":"naruto"}');
     assert.equal(seen.headers['content-type'], 'application/json');
     assert.equal(seen.headers.accept, 'application/json');
-    assert.equal(seen.headers.referer, 'https://example.com/');
-    assert.equal(seen.headers.origin, 'https://example.com');
+    assert.equal(seen.headers.referer, undefined);
+    assert.equal(seen.headers.origin, undefined);
     assert.equal(seen.headers['accept-language'], 'en-US');
-    assert.equal(seen.headers.cookie, 'session=abc');
+    assert.equal(seen.headers.cookie, undefined);
     assert.equal(seen.headers.authorization, undefined);
     assert.equal(seen.headers['x-hardlytracking-token'], undefined);
     assert.equal(seen.headers['x-custom'], undefined);
@@ -531,10 +532,10 @@ test('cookies are kept on same-origin redirects and stripped across origins', as
   const proxy = proxyServer(base, {}, [TEST_ORIGIN, OTHER_ORIGIN]);
   const origin = await listen(proxy);
   try {
-    const same = await fetch(origin + route(TEST_ORIGIN + '/same-start'), { headers: { cookie: 'session=abc' } });
+    const same = await fetch(origin + route(TEST_ORIGIN + '/same-start'), { headers: { 'x-aidoku-headers': envelope({ Cookie: 'session=abc' }) } });
     assert.equal(same.status, 200);
     await same.text();
-    const cross = await fetch(origin + route(TEST_ORIGIN + '/cross-start'), { headers: { cookie: 'session=abc' } });
+    const cross = await fetch(origin + route(TEST_ORIGIN + '/cross-start'), { headers: { 'x-aidoku-headers': envelope({ Cookie: 'session=abc' }) } });
     assert.equal(cross.status, 200);
     assert.equal(await cross.text(), 'ok');
     assert.equal(decodeURIComponent(cross.headers.get('x-aidoku-final-url')), OTHER_ORIGIN + '/cross-final');
@@ -574,7 +575,6 @@ test('the source header envelope overrides browser headers and drops disallowed 
   const base = await listen(upstream);
   const proxy = proxyServer(base);
   const origin = await listen(proxy);
-  const envelope = value => Buffer.from(JSON.stringify(value)).toString('base64');
   try {
     const response = await fetch(origin + route(TEST_ORIGIN + '/headers'), {
       headers: {
@@ -585,6 +585,7 @@ test('the source header envelope overrides browser headers and drops disallowed 
           Accept: 'source-accept',
           'User-Agent': 'SourceUA/2',
           Referer: 'https://example.test/from',
+          Origin: TEST_ORIGIN,
           Cookie: 'session=source',
           Authorization: 'Bearer secret',
           'X-Custom': 'dropped',
@@ -597,6 +598,7 @@ test('the source header envelope overrides browser headers and drops disallowed 
     assert.equal(seen.accept, 'source-accept');
     assert.equal(seen['user-agent'], 'SourceUA/2');
     assert.equal(seen.referer, 'https://example.test/from');
+    assert.equal(seen.origin, TEST_ORIGIN);
     assert.equal(seen.cookie, 'session=source');
     assert.equal(seen.authorization, undefined);
     assert.equal(seen['x-custom'], undefined);

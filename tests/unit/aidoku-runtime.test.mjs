@@ -232,3 +232,10 @@ test("close terminates the worker and rejects in-flight and queued calls", async
   runtime.close();
   assert.equal(worker.terminated, true);
 });
+
+test("a synchronous load post failure terminates the worker", async () => {
+  const worker = makeWorker();
+  worker.postMessage = () => { throw new Error("could not clone load message"); };
+  await assert.rejects(open(worker), /could not clone/);
+  assert.equal(worker.terminated, true);
+});
