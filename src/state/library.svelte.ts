@@ -891,6 +891,51 @@ class LibraryState {
     await this.refreshLibrary();
   }
 
+  /**
+   * The hosted server behind a title, when one exists and its provider is configured.
+   *
+   * Resolves through the mapping row like `remoteOf`, so a migrated title reaches the server that
+   * now holds it. A provider that cannot be resolved is not an error here: the local row can still
+   * be removed without a server to tell.
+   */
+  async serverManagement(seriesId: string): Promise<{ manage: NonNullable<SourceProvider["manage"]>; seriesId: string } | null> {
+    if (this.profile === null) return null;
+    try {
+      const target = await this.remoteOf(seriesId);
+      const manage = target.provider.manage;
+      return manage === undefined ? null : { manage, seriesId: target.seriesId };
+    } catch {
+      return null;
+    }
+  }
+
+  /**
+   * Remove a saved title from this device, propagating to its hosted server first.
+   *
+   * Suwayomi's library removal is non-destructive, so it follows automatically. Komga has no
+   * non-destructive removal — its only series delete is permanent file deletion — so files are
+   * deleted only when the caller passes `deleteKomgaFiles` after an explicit confirmation; without
+   * it a Komga title is removed locally and its files stay on the server.
+   */
+  async removeSaved(seriesId: string, options: { deleteKomgaFiles?: boolean } = {}): Promise<"komga-files" | "suwayomi-library" | "local"> {
+    const target = await this.serverManagement(seriesId);
+    if (target !== null) {
+      const { manage } = target;
+      if (manage.server === "komga" && options.deleteKomgaFiles === true && manage.deleteSeriesFiles !== undefined) {
+        await manage.deleteSeriesFiles(target.seriesId);
+        await this.unsave(seriesId);
+        return "komga-files";
+      }
+      if (manage.server === "suwayomi" && manage.removeFromLibrary !== undefined) {
+        await manage.removeFromLibrary(target.seriesId);
+        await this.unsave(seriesId);
+        return "suwayomi-library";
+      }
+    }
+    await this.unsave(seriesId);
+    return "local";
+  }
+
   /** The source's own page for a series: what a pasted link is turned into before it is queued. */
   async details(seriesId: string): Promise<Series> {
     if (this.profile === null) throw new Error("no library is open");

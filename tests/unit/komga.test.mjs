@@ -211,6 +211,76 @@ for (const message of ['Load failed', 'Failed to fetch', 'NetworkError']) {
   });
 }
 
+test("management deletes files, scans a library, refreshes and edits metadata as ADMIN", async () => {
+  const komga = fakeKomga(
+    {
+      "/api/v1/series/s-1/file": { status: 202 },
+      "/api/v1/books/b-1/file": { status: 202 },
+      "/api/v1/libraries": LIBRARIES,
+      "/api/v1/libraries/lib-1/scan": { status: 202 },
+      "/api/v1/series/s-1/metadata/refresh": { status: 202 },
+      "/api/v1/series/s-1/metadata": { status: 204 },
+      "/api/v1/series/s-1": { ...SERIES[0], metadata: { ...SERIES[0].metadata, publisher: "Image", language: "en", tags: ["space"] } },
+    },
+    { status: 202 },
+  );
+  const provider = createKomgaProvider({ baseUrl: BASE, username: "r", password: "p", fetchImpl: komga.impl });
+  const manage = provider.manage;
+  assert.equal(manage.server, "komga");
+  assert.equal(manage.removeFromLibrary, undefined, "Komga has no library removal that keeps files");
+
+  await manage.deleteSeriesFiles("komga:default:s-1");
+  assert.equal(komga.calls.at(-1).path, "/api/v1/series/s-1/file");
+  assert.equal(komga.calls.at(-1).init.method, "DELETE");
+  await manage.deleteBookFile("komga:default:ch:b-1");
+  assert.equal(komga.calls.at(-1).path, "/api/v1/books/b-1/file");
+  assert.equal(komga.calls.at(-1).init.method, "DELETE");
+
+  assert.equal(await manage.scanLibrary("komga:default:lib-1"), 1);
+  assert.equal(komga.calls.at(-1).path, "/api/v1/libraries/lib-1/scan");
+  assert.equal(komga.calls.at(-1).init.method, "POST");
+  assert.equal(await manage.scanLibrary("komga:default:all"), 1);
+  assert.equal(komga.calls.at(-1).path, "/api/v1/libraries/lib-1/scan");
+
+  await manage.refreshSeries("komga:default:s-1");
+  assert.equal(komga.calls.at(-1).path, "/api/v1/series/s-1/metadata/refresh");
+  assert.equal(komga.calls.at(-1).init.method, "POST");
+
+  assert.deepEqual(await manage.readMetadata("komga:default:s-1"), {
+    title: "Saga",
+    summary: "Space opera.",
+    status: "ONGOING",
+    publisher: "Image",
+    language: "en",
+    tags: ["space"],
+  });
+  await manage.updateMetadata("komga:default:s-1", {
+    title: "Saga Deluxe",
+    summary: null,
+    status: "ENDED",
+    publisher: "Image",
+    language: null,
+    tags: ["space", "opera"],
+  });
+  assert.equal(komga.calls.at(-1).path, "/api/v1/series/s-1/metadata");
+  assert.equal(komga.calls.at(-1).init.method, "PATCH");
+  assert.deepEqual(JSON.parse(komga.calls.at(-1).init.body), {
+    title: "Saga Deluxe",
+    summary: null,
+    status: "ENDED",
+    publisher: "Image",
+    language: null,
+    tags: ["space", "opera"],
+  });
+  await assert.rejects(() => manage.deleteSeriesFiles("komga:default:ch:b-1"), /chapter id, not a series id/);
+});
+
+test("a refused management write names the admin requirement", async () => {
+  const komga = fakeKomga({ "/api/v1/series/s-1/file": { status: 403 } }, { status: 403 });
+  const provider = createKomgaProvider({ baseUrl: BASE, username: "reader", password: "p", fetchImpl: komga.impl });
+  await assert.rejects(() => provider.manage.deleteSeriesFiles("komga:default:s-1"), /needs an admin login/);
+});
+
 test("the card's test says which libraries the login can see", async () => {
   const ok = fakeKomga({ "/api/v1/users/me": { email: "reader@example.test" }, "/api/v1/libraries": LIBRARIES });
   const probe = await probeKomga({ baseUrl: BASE, username: "reader", password: "hunter2" }, ok.impl);

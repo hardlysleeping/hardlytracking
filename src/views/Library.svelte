@@ -953,9 +953,14 @@
     removeError = null;
     busy = "Removing…";
     try {
-      for (const seriesId of selection) {
-        if (privacy.locked && !visible.some((row) => row.id === seriesId)) continue;
-        await library.unsave(seriesId);
+      const ids = [...selection].filter((seriesId) => !(privacy.locked && !visible.some((row) => row.id === seriesId)));
+      const komgaCount = (await Promise.all(ids.map(async (seriesId) => (await library.serverManagement(seriesId))?.manage.deleteSeriesFiles !== undefined))).filter(Boolean).length;
+      let deleteKomgaFiles = false;
+      if (komgaCount > 0) {
+        deleteKomgaFiles = confirm(`${komgaCount} selected title${komgaCount === 1 ? " is" : "s are"} on Komga.\n\nPress OK to remove from this device and permanently delete the book files on Komga (cannot be undone).\nPress Cancel to remove from this device only and keep the files on Komga.`);
+      }
+      for (const seriesId of ids) {
+        await library.removeSaved(seriesId, { deleteKomgaFiles });
       }
       await library.refreshLibrary();
       await recount();

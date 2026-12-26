@@ -202,6 +202,64 @@ export interface Paged<T> {
   hasNext: boolean;
 }
 
+/** One of a hosted server's own shelves. Only Suwayomi has these so far. */
+export interface ServerCategory {
+  id: number;
+  name: string;
+  default: boolean;
+}
+
+/** A series' metadata on a hosted server, for prefilling an editor. */
+export interface ServerMetadata {
+  title: string;
+  summary?: string;
+  status?: string;
+  publisher?: string;
+  language?: string;
+  tags: string[];
+}
+
+/** What a metadata edit sends. Absent fields are left alone; null clears a field. */
+export interface ServerMetadataPatch {
+  title?: string;
+  summary?: string | null;
+  status?: string | null;
+  publisher?: string | null;
+  language?: string | null;
+  tags?: string[];
+}
+
+/**
+ * What a hosted server lets the app change, beyond reading.
+ *
+ * Capability is the presence of a method: a server that cannot do a thing has no method and the UI
+ * draws no button for it. Labels in the UI must stay honest about what each call does — Komga's
+ * delete removes files from disk and needs an ADMIN login; Suwayomi has no file deletion, only
+ * removing a title from its library and deleting its downloaded chapter files.
+ */
+export interface ServerManagement {
+  /** Which server family this is. Suwayomi also arrives through the Mihon provider kind. */
+  readonly server: "komga" | "suwayomi";
+  /** Permanently delete every book file of a series on disk (Komga, ADMIN). */
+  deleteSeriesFiles?(seriesId: string): Promise<void>;
+  /** Permanently delete one book's file on disk (Komga, ADMIN). */
+  deleteBookFile?(chapterId: string): Promise<void>;
+  /** Remove a title from the server's library. Does not delete files. */
+  removeFromLibrary?(seriesId: string): Promise<void>;
+  /** Delete the server-side downloaded chapter files for a series; returns how many chapters. */
+  deleteDownloads?(seriesId: string): Promise<number>;
+  /** Ask the server to scan a library (Komga). Returns how many libraries were asked. */
+  scanLibrary?(sourceId: string): Promise<number>;
+  /** Re-read a series: Komga refreshes metadata from files; Suwayomi fetches manga and chapters. */
+  refreshSeries?(seriesId: string): Promise<void>;
+  readMetadata?(seriesId: string): Promise<ServerMetadata>;
+  updateMetadata?(seriesId: string, patch: ServerMetadataPatch): Promise<void>;
+  categories?(): Promise<ServerCategory[]>;
+  categoriesForSeries?(seriesId: string): Promise<number[]>;
+  setCategories?(seriesId: string, categoryIds: number[]): Promise<void>;
+  createCategory?(name: string): Promise<ServerCategory>;
+}
+
 /**
  * Who owns reading progress for a provider's series.
  *
@@ -250,6 +308,14 @@ export interface SourceProvider {
    * so a chapter read to page 7 on this device is at page 7 on the server too.
    */
   setRead(chapterId: string, read: boolean, page?: number): Promise<void>;
+
+  /**
+   * Server-side management, when the thing behind this provider is a hosted server the user runs.
+   *
+   * Absent for every source that has no server to manage (Archive, a local folder, a dalvik
+   * extension). A source with a server exposes only the actions that server actually supports.
+   */
+  manage?: ServerManagement;
 
   /**
    * The server's own read state for a series, or absent when this provider keeps none.

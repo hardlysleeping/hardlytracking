@@ -251,12 +251,25 @@
     saving = true;
     try {
       if (saved) {
-        await library.unsave(series.id);
+        const server = await library.serverManagement(series.id);
+        let deleteKomgaFiles = false;
+        if (server?.manage.deleteSeriesFiles !== undefined) {
+          deleteKomgaFiles = confirm(`"${series.title}" is on Komga.\n\nPress OK to remove it from this device and permanently delete every book file on Komga (cannot be undone).\nPress Cancel to remove it from this device only and keep the files on Komga.`);
+        }
+        const outcome = await library.removeSaved(series.id, { deleteKomgaFiles });
         saved = false;
+        notice = outcome === "komga-files"
+          ? "Deleted files on Komga"
+          : outcome === "suwayomi-library"
+            ? "Removed from Suwayomi library"
+            : "Removed from this device";
       } else {
         await library.save(series, chapters);
         saved = true;
+        notice = null;
       }
+    } catch (problem) {
+      notice = problem instanceof Error ? problem.message : String(problem);
     } finally {
       saving = false;
     }

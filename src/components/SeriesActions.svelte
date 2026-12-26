@@ -19,7 +19,9 @@
    * rows. Categories opens the picker in this same sheet, with a list/grid choice for a library that
    * grows past a handful of shelves.
    */
-  import type { Chapter, Series } from "../api/source";
+  import { onDestroy } from "svelte";
+  import { providerFor } from "../api/registry";
+  import type { Chapter, Series, ServerCategory, ServerManagement, ServerMetadataPatch } from "../api/source";
   import { go, pathTo } from "../lib/nav";
   import { library } from "../state/library.svelte";
   import { categories } from "../state/categories.svelte";
@@ -49,7 +51,7 @@
   }
   let { series, onclose, ondetails }: Props = $props();
 
-  let view = $state<"actions" | "categories">("actions");
+  let view = $state<"actions" | "categories" | "serverCategories" | "metadata">("actions");
   /**
    * How the picker draws its shelves. A list is what a handful of categories look like; a grid is
    * what thirty of them need. The choice is per open, not a stored preference — the sheet is a
@@ -60,13 +62,35 @@
   let categoryIds = $state<string[]>([]);
   let chapters = $state<Chapter[]>([]);
   let loaded = $state(false);
-  let busy = $state<"read" | "download" | "save" | null>(null);
+  let busy = $state<"read" | "download" | "save" | "server" | null>(null);
   let notice = $state("");
   let newName = $state("");
   let creating = $state(false);
+  let serverCategories = $state<ServerCategory[]>([]);
+  let serverCategoryIds = $state<number[]>([]);
+  let newServerName = $state("");
+  let metaTitle = $state("");
+  let metaSummary = $state("");
+  let metaStatus = $state("");
+  let metaPublisher = $state("");
+  let metaLanguage = $state("");
+  let metaTags = $state("");
   let noticeTimer: ReturnType<typeof setTimeout> | null = null;
 
   const id = $derived(series?.id ?? "");
+  /**
+   * What the server behind this title allows, when it is one the user runs (Komga, Suwayomi).
+   * Absent for ordinary sources, so no server section is drawn for them.
+   */
+  const management = $derived.by((): ServerManagement | null => {
+    if (series === null || library.profile === null) return null;
+    try {
+      return providerFor(library.profile.providers, series.id).manage ?? null;
+    } catch {
+      return null;
+    }
+  });
+  const serverName = $derived(management?.server === "komga" ? "Komga" : management?.server === "suwayomi" ? "Suwayomi" : "");
   /** The plugin entries this sheet shows: series-page actions, from plugins that are running. */
   const pluginActions = $derived(plugins.actionsFor("series"));
 
@@ -94,8 +118,19 @@
     const wanted = series;
     view = "actions";
     layout = "list";
+    if (noticeTimer !== null) clearTimeout(noticeTimer);
+    noticeTimer = null;
     notice = "";
     newName = "";
+    newServerName = "";
+    serverCategories = [];
+    serverCategoryIds = [];
+    metaTitle = "";
+    metaSummary = "";
+    metaStatus = "";
+    metaPublisher = "";
+    metaLanguage = "";
+    metaTags = "";
     loaded = false;
     chapters = [];
     if (wanted === null) return;
@@ -105,6 +140,10 @@
       const mine = library.library.find((entry) => entry.id === wanted.id);
       if (mine !== undefined) categoryIds = mine.categoryIds ?? [];
     })();
+  });
+
+  onDestroy(() => {
+    if (noticeTimer !== null) clearTimeout(noticeTimer);
   });
 
   function say(message: string): void {
@@ -230,10 +269,203 @@
       creating = false;
     }
   }
+  function describe(error: unknown): string {
+    return error instanceof Error ? error.message : String(error);
+  }
+
+  /** After a server-side delete/removal, the local row follows: it is no longer something to keep. */
+  async function forgetLocally(seriesId: string): Promise<void> {
+    if (await library.isSaved(seriesId)) {
+      await library.unsave(seriesId);
+      saved = false;
+      categoryIds = [];
+    }
+  }
+
+  async function refreshOnServer(): Promise<void> {
+    const manage = management;
+    if (series === null || manage?.refreshSeries === undefined) return;
+    const seriesId = series.id;
+    const title = series.title;
+    busy = "server";
+    try {
+      await manage.refreshSeries(seriesId);
+      loaded = false;
+      chapters = [];
+      say(manage.server === "komga" ? "Asked Komga to refresh metadata and books" : `Refreshed ${title} on Suwayomi`);
+    } catch (error) {
+      say(describe(error));
+    } finally {
+      busy = null;
+    }
+  }
+
+  async function deleteFilesOnServer(): Promise<void> {
+    const manage = management;
+    if (series === null || manage?.deleteSeriesFiles === undefined) return;
+    const seriesId = series.id;
+    const title = series.title;
+    if (!confirm(`Permanently delete every book file for "${title}" from Komga? This removes the files on the server and cannot be undone.`)) return;
+    busy = "server";
+    try {
+      await manage.deleteSeriesFiles(seriesId);
+      await forgetLocally(seriesId);
+      say(`Deleted files from Komga · ${title}`);
+    } catch (error) {
+      say(describe(error));
+    } finally {
+      busy = null;
+    }
+  }
+
+  async function removeFromServerLibrary(): Promise<void> {
+    const manage = management;
+    if (series === null || manage?.removeFromLibrary === undefined) return;
+    const seriesId = series.id;
+    const title = series.title;
+    busy = "server";
+    try {
+      await manage.removeFromLibrary(seriesId);
+      await forgetLocally(seriesId);
+      say(`Removed from Suwayomi library · ${title}`);
+    } catch (error) {
+      say(describe(error));
+    } finally {
+      busy = null;
+    }
+  }
+
+  async function deleteServerDownloads(): Promise<void> {
+    const manage = management;
+    if (series === null || manage?.deleteDownloads === undefined) return;
+    const seriesId = series.id;
+    const title = series.title;
+    if (!confirm(`Delete the chapter files Suwayomi downloaded for "${title}"? The title stays in your library.`)) return;
+    busy = "server";
+    try {
+      const count = await manage.deleteDownloads(seriesId);
+      if (count === 0) say("Suwayomi had no downloaded chapters for this title");
+      else say(`Deleted ${count} downloaded chapter${count === 1 ? "" : "s"} on Suwayomi`);
+    } catch (error) {
+      say(describe(error));
+    } finally {
+      busy = null;
+    }
+  }
+
+  async function openServerCategories(): Promise<void> {
+    const manage = management;
+    if (series === null || manage?.categories === undefined || manage.categoriesForSeries === undefined) return;
+    const seriesId = series.id;
+    busy = "server";
+    try {
+      const [all, mine] = await Promise.all([manage.categories(), manage.categoriesForSeries(seriesId)]);
+      if (series?.id !== seriesId) return;
+      serverCategories = all;
+      serverCategoryIds = mine;
+      view = "serverCategories";
+    } catch (error) {
+      say(describe(error));
+    } finally {
+      busy = null;
+    }
+  }
+
+  async function toggleServerCategory(categoryId: number): Promise<void> {
+    const manage = management;
+    if (series === null || manage?.setCategories === undefined) return;
+    const seriesId = series.id;
+    const next = serverCategoryIds.includes(categoryId)
+      ? serverCategoryIds.filter((id) => id !== categoryId)
+      : [...serverCategoryIds, categoryId];
+    busy = "server";
+    try {
+      await manage.setCategories(seriesId, next);
+      serverCategoryIds = next;
+      say("Saved Suwayomi categories");
+    } catch (error) {
+      say(describe(error));
+    } finally {
+      busy = null;
+    }
+  }
+
+  async function createServerCategory(): Promise<void> {
+    const manage = management;
+    const name = newServerName.trim();
+    if (series === null || manage?.createCategory === undefined || manage.setCategories === undefined || name === "") return;
+    const seriesId = series.id;
+    busy = "server";
+    try {
+      const created = await manage.createCategory(name);
+      serverCategories = [...serverCategories, created];
+      const next = [...serverCategoryIds, created.id];
+      await manage.setCategories(seriesId, next);
+      serverCategoryIds = next;
+      newServerName = "";
+      say(`Added to ${created.name} on Suwayomi`);
+    } catch (error) {
+      say(describe(error));
+    } finally {
+      busy = null;
+    }
+  }
+
+  async function openMetadata(): Promise<void> {
+    const manage = management;
+    if (series === null || manage?.readMetadata === undefined) return;
+    const seriesId = series.id;
+    busy = "server";
+    try {
+      const meta = await manage.readMetadata(seriesId);
+      if (series?.id !== seriesId) return;
+      metaTitle = meta.title;
+      metaSummary = meta.summary ?? "";
+      metaStatus = meta.status ?? "";
+      metaPublisher = meta.publisher ?? "";
+      metaLanguage = meta.language ?? "";
+      metaTags = meta.tags.join(", ");
+      view = "metadata";
+    } catch (error) {
+      say(describe(error));
+    } finally {
+      busy = null;
+    }
+  }
+
+  async function saveMetadata(): Promise<void> {
+    const manage = management;
+    if (series === null || manage?.updateMetadata === undefined) return;
+    const title = metaTitle.trim();
+    if (title === "") {
+      say("A title is required");
+      return;
+    }
+    const seriesId = series.id;
+    const patch: ServerMetadataPatch = {
+      title,
+      summary: metaSummary.trim() === "" ? null : metaSummary.trim(),
+      status: metaStatus === "" ? null : metaStatus,
+      publisher: metaPublisher.trim() === "" ? null : metaPublisher.trim(),
+      language: metaLanguage.trim() === "" ? null : metaLanguage.trim(),
+      tags: [...new Set(metaTags.split(",").map((tag) => tag.trim()).filter((tag) => tag !== ""))],
+    };
+    busy = "server";
+    try {
+      await manage.updateMetadata(seriesId, patch);
+      view = "actions";
+      say("Metadata saved on Komga");
+    } catch (error) {
+      say(describe(error));
+    } finally {
+      busy = null;
+    }
+  }
+
   $effect(() => { if (privacy.locked) { view = "actions"; notice = ""; } });
 </script>
 
-<Sheet open={series !== null} title={view === "actions" ? (series?.title ?? "") : "Categories"} onclose={onclose}>
+<Sheet open={series !== null} title={view === "actions" ? (series?.title ?? "") : view === "categories" ? "Categories" : view === "serverCategories" ? "Suwayomi categories" : "Metadata on Komga"} onclose={onclose}>
   {#if series !== null}
     {#if view === "actions"}
       <div class="who">
@@ -312,8 +544,65 @@
         </div>
       {/if}
 
+      {#if management !== null}
+        <div class="acts server">
+          <p class="server-title">On {serverName}</p>
+          {#if management.refreshSeries !== undefined}
+            <button class="act" disabled={busy !== null} onclick={() => void refreshOnServer()}>
+              <span class="glyph" aria-hidden="true">
+                <svg viewBox="0 0 24 24"><path d="M20 12a8 8 0 1 1-2.6-5.9M20 4v4h-4" /></svg>
+              </span>
+              <span class="words">
+                <strong>{management.server === "komga" ? "Refresh from files" : "Refresh from source"}</strong>
+                <em>{management.server === "komga" ? "Ask Komga to re-read metadata and books" : "Fetch manga details and chapters again"}</em>
+              </span>
+            </button>
+          {/if}
+          {#if management.readMetadata !== undefined && management.updateMetadata !== undefined}
+            <button class="act" disabled={busy !== null} onclick={() => void openMetadata()}>
+              <span class="glyph" aria-hidden="true">
+                <svg viewBox="0 0 24 24"><path d="M4 6h16M4 12h10M4 18h7M17 14l3 3-3 3" /></svg>
+              </span>
+              <span class="words"><strong>Edit metadata on Komga</strong><em>Title, summary, status, publisher, language, tags</em></span>
+            </button>
+          {/if}
+          {#if management.categories !== undefined && management.categoriesForSeries !== undefined && management.setCategories !== undefined}
+            <button class="act" disabled={busy !== null} onclick={() => void openServerCategories()}>
+              <span class="glyph" aria-hidden="true">
+                <svg viewBox="0 0 24 24"><path d="M7 4h10v16l-5-3.5L7 20z" /></svg>
+              </span>
+              <span class="words"><strong>Categories on Suwayomi</strong><em>Shelves on the server, separate from this device</em></span>
+            </button>
+          {/if}
+          {#if management.deleteSeriesFiles !== undefined}
+            <button class="act danger" disabled={busy !== null} onclick={() => void deleteFilesOnServer()}>
+              <span class="glyph" aria-hidden="true">
+                <svg viewBox="0 0 24 24"><path d="M5 7h14M10 7V5h4v2M7 7l1 12h8l1-12M10 11v5M14 11v5" /></svg>
+              </span>
+              <span class="words"><strong>Delete files from Komga</strong><em>Permanent — deletes every book file on the server</em></span>
+            </button>
+          {/if}
+          {#if management.removeFromLibrary !== undefined}
+            <button class="act" disabled={busy !== null} onclick={() => void removeFromServerLibrary()}>
+              <span class="glyph" aria-hidden="true">
+                <svg viewBox="0 0 24 24"><path d="M5 7h14M10 7V5h4v2M7 7l1 12h8l1-12" /></svg>
+              </span>
+              <span class="words"><strong>Remove from Suwayomi library</strong><em>Keeps files; the title is no longer in Suwayomi's library</em></span>
+            </button>
+          {/if}
+          {#if management.deleteDownloads !== undefined}
+            <button class="act danger" disabled={busy !== null} onclick={() => void deleteServerDownloads()}>
+              <span class="glyph" aria-hidden="true">
+                <svg viewBox="0 0 24 24"><path d="M5 7h14M10 7V5h4v2M7 7l1 12h8l1-12M10 11v5M14 11v5" /></svg>
+              </span>
+              <span class="words"><strong>Delete downloaded chapters on Suwayomi</strong><em>Deletes chapter files Suwayomi downloaded; the title stays</em></span>
+            </button>
+          {/if}
+        </div>
+      {/if}
+
       {#if notice !== ""}<p class="notice" role="status">{notice}</p>{/if}
-    {:else}
+    {:else if view === "categories"}
       <div class="ptools">
         <span class="ptext">{model.rows.length + 1} shelves</span>
         <div class="seg" role="group" aria-label="Category layout">
@@ -371,6 +660,82 @@
         <button class="btn ghost" onclick={() => (view = "actions")}>Back</button>
         <button class="btn" onclick={onclose}>Done</button>
       </div>
+    {:else if view === "serverCategories"}
+      <div class="ptools">
+        <span class="ptext">{serverCategories.length} Suwayomi shelves</span>
+      </div>
+
+      <div class="picker list">
+        {#each serverCategories as category (category.id)}
+          <button
+            class="row"
+            class:on={serverCategoryIds.includes(category.id)}
+            disabled={busy !== null}
+            onclick={() => void toggleServerCategory(category.id)}
+            aria-pressed={serverCategoryIds.includes(category.id)}
+          >
+            <span class="check" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M5 12.5 10 17.5 19 7" /></svg></span>
+            <span class="label">{category.name}</span>
+            {#if category.default}<span class="count">default</span>{/if}
+          </button>
+        {/each}
+        {#if serverCategories.length === 0}
+          <p class="hint">Suwayomi lists no categories yet. Make one below.</p>
+        {/if}
+      </div>
+
+      <div class="new">
+        <input
+          class="field"
+          bind:value={newServerName}
+          placeholder="New Suwayomi category"
+          aria-label="New Suwayomi category"
+          enterkeyhint="done"
+          onkeydown={(event) => { if (event.key === "Enter") void createServerCategory(); }}
+        />
+        <button class="btn" disabled={busy !== null || newServerName.trim() === ""} onclick={() => void createServerCategory()}>
+          Add
+        </button>
+      </div>
+
+      {#if notice !== ""}<p class="notice" role="status">{notice}</p>{/if}
+
+      <div class="foot">
+        <button class="btn ghost" onclick={() => (view = "actions")}>Back</button>
+        <button class="btn" onclick={onclose}>Done</button>
+      </div>
+    {:else}
+      <form
+        class="metaform"
+        onsubmit={(event) => {
+          event.preventDefault();
+          void saveMetadata();
+        }}
+      >
+        <label><span>Title</span><input class="field" bind:value={metaTitle} /></label>
+        <label><span>Summary</span><textarea class="field" rows="3" bind:value={metaSummary}></textarea></label>
+        <label>
+          <span>Status</span>
+          <select class="field" bind:value={metaStatus}>
+            <option value="">Not set</option>
+            {#if metaStatus !== "" && !["ONGOING", "ENDED", "HIATUS", "ABANDONED"].includes(metaStatus)}
+              <option value={metaStatus}>{metaStatus}</option>
+            {/if}
+            <option value="ONGOING">Ongoing</option>
+            <option value="ENDED">Ended</option>
+            <option value="HIATUS">Hiatus</option>
+            <option value="ABANDONED">Abandoned</option>
+          </select>
+        </label>
+        <label><span>Publisher</span><input class="field" bind:value={metaPublisher} /></label>
+        <label><span>Language</span><input class="field" bind:value={metaLanguage} /></label>
+        <label><span>Tags</span><input class="field" bind:value={metaTags} placeholder="Comma separated" /></label>
+        {#if notice !== ""}<p class="notice" role="status">{notice}</p>{/if}
+        <div class="foot">
+          <button type="button" class="btn ghost" onclick={() => (view = "actions")}>Back</button>
+          <button class="btn primary" type="submit" disabled={busy !== null}>{busy === "server" ? "Saving…" : "Save on Komga"}</button>
+        </div>
+      </form>
     {/if}
   {/if}
 </Sheet>
@@ -421,6 +786,31 @@
     display: flex;
     flex-direction: column;
     gap: 2px;
+  }
+  .server-title {
+    margin: 10px 10px 2px;
+    font-size: var(--t-xs, 12px);
+    font-weight: 600;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+    color: var(--text-2, #9aa);
+  }
+  .acts.server .act.danger strong {
+    color: var(--danger, #ef6b6b);
+  }
+  .metaform {
+    display: grid;
+    gap: 10px;
+  }
+  .metaform label {
+    display: grid;
+    gap: 4px;
+    font-size: var(--t-xs, 12px);
+    color: var(--text-2, #9aa);
+  }
+  .metaform .field {
+    width: 100%;
+    box-sizing: border-box;
   }
 
   /* One row per action: glyph, two lines of words, and room to press. The whole row is the target. */

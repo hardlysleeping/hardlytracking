@@ -101,6 +101,12 @@
   let page = $state(1);
   let busy = $state(false);
   let error = $state<string | null>(null);
+  /** A server-side scan was accepted; this is the sentence that says so. */
+  let scanning = $state(false);
+  let scanNote = $state("");
+  /** Bumped on every source reset and scan, so a late scan answer cannot touch the current screen. */
+  let scanAttempt = 0;
+  const canScanLibrary = $derived(providerOrNull()?.manage?.scanLibrary !== undefined);
   /** The login page a 401 named, so the button opens the page the source asked for. */
   let loginUrl = $state<string | null>(null);
   let loginState = $state<"idle" | "busy" | "done">("idle");
@@ -209,6 +215,9 @@
       // list that reads the same for months.
       mode = tabs[0] ?? "popular";
       query = "";
+      scanNote = "";
+      scanning = false;
+      scanAttempt += 1;
       filterSheetOpen = false;
       void loadFilters();
       void run(1);
@@ -333,6 +342,26 @@
     mode = next;
     void run(1);
   }
+
+  /** Ask a hosted server (Komga) to scan this source's library for files on disk. */
+  async function scanLibrary(): Promise<void> {
+    const manage = providerOrNull()?.manage;
+    if (manage?.scanLibrary === undefined || scanning) return;
+    const attempt = ++scanAttempt;
+    scanning = true;
+    scanNote = "";
+    error = null;
+    try {
+      const count = await manage.scanLibrary(sourceId);
+      if (attempt !== scanAttempt) return;
+      scanNote = count === 0 ? "Komga reported no libraries to scan." : count === 1 ? "Komga is scanning this library." : `Komga is scanning ${count} libraries.`;
+    } catch (cause) {
+      if (attempt !== scanAttempt) return;
+      error = cause instanceof Error ? cause.message : String(cause);
+    } finally {
+      if (attempt === scanAttempt) scanning = false;
+    }
+  }
   $effect(() => { const store = library.profile?.store; if (store) void visibility.load(store); });
 </script>
 
@@ -411,11 +440,24 @@
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 12a8 8 0 1 1-2.6-5.9M20 4v4h-4" /></svg>
       Refresh
     </button>
+    {#if canScanLibrary}
+      <button
+        class="chip scan"
+        aria-label="Scan library on the server"
+        title="Ask the server to look for new or removed files on disk"
+        disabled={scanning}
+        onclick={() => void scanLibrary()}
+      >
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h10" /></svg>
+        {scanning ? "Scanning…" : "Scan library"}
+      </button>
+    {/if}
   </div>
 
   </div>
 
   {#if error}<p class="banner">{error}</p>{/if}
+  {#if scanNote !== ""}<p class="banner note" role="status">{scanNote}</p>{/if}
   {#if askConsent !== null}
     <div class="consent" role="group" aria-label="Cookie permission">
       <p class="cq">{askConsent.question}</p>
@@ -503,13 +545,19 @@
     gap: 4px;
     margin-left: auto;
   }
-  .chip.refresh svg {
+  .chip.refresh svg,
+  .chip.scan svg {
     width: 14px;
     height: 14px;
     fill: none;
     stroke: currentColor;
     stroke-width: 2;
     stroke-linecap: round;
+  }
+  .chip.scan {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
   }
 
   .issue-panel {

@@ -94,6 +94,8 @@
   let selected = $state<Set<string>>(new Set());
   let saving = $state(false);
   let notice = $state("");
+  /** A server-removal result for the opened card, shown beside the button that was pressed. */
+  let detailNote = $state("");
 
   // A source hidden by the content level cannot be searched either: hiding a list but not its
   // results would be the same content, one tap further in.
@@ -357,6 +359,26 @@
     if (on) close();
   }
 
+  async function removeSavedFromLibrary(series: Series): Promise<void> {
+    notice = "";
+    detailNote = "";
+    try {
+      const server = await library.serverManagement(series.id);
+      let deleteKomgaFiles = false;
+      if (server?.manage.deleteSeriesFiles !== undefined) {
+        deleteKomgaFiles = confirm(`"${series.title}" is on Komga.\n\nPress OK to remove it from this device and permanently delete every book file on Komga (cannot be undone).\nPress Cancel to remove it from this device only and keep the files on Komga.`);
+      }
+      const outcome = await library.removeSaved(series.id, { deleteKomgaFiles });
+      detailNote = outcome === "komga-files"
+        ? `Deleted files on Komga · ${series.title}`
+        : outcome === "suwayomi-library"
+          ? `Removed from Suwayomi library · ${series.title}`
+          : `Removed from this device · ${series.title}`;
+    } catch (problem) {
+      detailNote = problem instanceof Error ? problem.message : String(problem);
+    }
+  }
+
   async function saveSelected(): Promise<void> {
     const ids = [...selected];
     if (ids.length === 0 || saving) return;
@@ -446,6 +468,14 @@
       shown = null;
       detailed = null;
     });
+  });
+
+  let watchedRecord: string | null = null;
+  $effect(() => {
+    const id = record?.id ?? null;
+    if (id === watchedRecord) return;
+    watchedRecord = id;
+    detailNote = "";
   });
 
   $effect(() => {
@@ -626,12 +656,13 @@
           <button class="btn ghost" onclick={() => (actions = record)}>Read, keep, download…</button>
           {#if inLibrary}
             <button class="btn" onclick={() => go(pathTo("series", record.id))}>Open</button>
-            <button class="btn ghost" onclick={() => void library.unsave(record.id)}>Remove from library</button>
+            <button class="btn ghost" onclick={() => void removeSavedFromLibrary(record)}>Remove from library</button>
           {:else}
             <button class="btn primary" onclick={() => void library.save(record)}>Save to library</button>
             <button class="btn ghost" onclick={() => go(pathTo("series", record.id))}>Open chapters</button>
           {/if}
         </div>
+        {#if detailNote !== ""}<p class="notice" role="status" data-detail-note>{detailNote}</p>{/if}
         <!-- Where it actually lives; absent for a source with no web page rather than a dead button. -->
         <SourceLink url={record.url} />
         {#if record.description !== undefined && record.description !== ""}

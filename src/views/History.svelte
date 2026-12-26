@@ -55,6 +55,7 @@
   let pending = $state<string[]>([]);
   let removing = $state(false);
   let error = $state<string | null>(null);
+  let notice = $state<string | null>(null);
   let start: { x: number; y: number; id: number } | null = null;
   let swiped = false;
 
@@ -166,19 +167,35 @@
   }
 
   async function toggleSaved(row: Row): Promise<void> {
-    if (saved.has(row.seriesId)) {
-      await library.unsave(row.seriesId);
-      return;
+    notice = null;
+    error = null;
+    try {
+      if (saved.has(row.seriesId)) {
+        const server = await library.serverManagement(row.seriesId);
+        let deleteKomgaFiles = false;
+        if (server?.manage.deleteSeriesFiles !== undefined) {
+          deleteKomgaFiles = confirm(`"${row.title}" is on Komga.\n\nPress OK to remove it from this device and permanently delete every book file on Komga (cannot be undone).\nPress Cancel to remove it from this device only and keep the files on Komga.`);
+        }
+        const outcome = await library.removeSaved(row.seriesId, { deleteKomgaFiles });
+        notice = outcome === "komga-files"
+          ? `Deleted files on Komga · ${row.title}`
+          : outcome === "suwayomi-library"
+            ? `Removed from Suwayomi library · ${row.title}`
+            : `Removed from this device · ${row.title}`;
+        return;
+      }
+      // What the row already knows is the whole record: id, provider, title, cover. Chapters are not
+      // needed to file a title, and asking a source that may be offline would make this button fail.
+      const series: Series = {
+        id: row.seriesId,
+        provider: row.provider,
+        title: row.title,
+        ...(row.cover === undefined ? {} : { cover: row.cover }),
+      };
+      await library.save(series);
+    } catch (problem) {
+      error = problem instanceof Error ? problem.message : String(problem);
     }
-    // What the row already knows is the whole record: id, provider, title, cover. Chapters are not
-    // needed to file a title, and asking a source that may be offline would make this button fail.
-    const series: Series = {
-      id: row.seriesId,
-      provider: row.provider,
-      title: row.title,
-      ...(row.cover === undefined ? {} : { cover: row.cover }),
-    };
-    await library.save(series);
   }
 
   /** A row opens the reader everywhere except in the split, where it fills the pane. */
@@ -380,6 +397,7 @@
   {/if}
   </div>
   {#if error && pending.length === 0}<p class="banner" role="alert">{error}</p>{/if}
+  {#if notice}<p class="banner note" role="status">{notice}</p>{/if}
 
   {#if loading}
     <p class="empty">Reading history…</p>

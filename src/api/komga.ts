@@ -36,6 +36,7 @@ import {
   type Paged,
   type RemoteRead,
   type Series,
+  type ServerMetadataPatch,
   type Source,
   type SourceProvider,
 } from "./source";
@@ -68,6 +69,7 @@ export interface KomgaRawSeries {
     publisher?: string;
     language?: string;
     titleSort?: string;
+    tags?: string[];
   };
   booksMetadata?: { authors?: KomgaRawAuthor[]; releaseDate?: string; tags?: string[] };
 }
@@ -357,10 +359,24 @@ export function createKomgaProvider(options: KomgaOptions): SourceProvider {
     return native.slice(at + 1);
   }
 
+  /**
+   * The series id inside one of ours, refusing a chapter id that would become a series URL.
+   *
+   * Management calls take a series; a `ch:` id handed to one would silently address a series with a
+   * malformed id instead of failing, so it is refused here.
+   */
+  function seriesNativeFor(id: string): string {
+    const native = nativeFor(id);
+    if (native.startsWith("ch:")) {
+      throw new KomgaError(`${id} is a chapter id, not a series id`, 0);
+    }
+    return native;
+  }
+
   /** The last books list per series, so `chapters()` then `readState()` is one request. */
   const lastBooks = new Map<string, KomgaRawBook[]>();
 
-  async function json<T>(path: string, init: RequestInit = {}): Promise<T> {
+  async function json<T>(path: string, init: RequestInit = {}, admin = false): Promise<T> {
     let response: Response;
     try {
       response = await doFetch(komgaUrl(baseUrl, path), {
@@ -371,7 +387,11 @@ export function createKomgaProvider(options: KomgaOptions): SourceProvider {
       throw new KomgaError(`Komga is not answering at ${baseUrl}: ${(error as Error).message}`, 0);
     }
     if (response.status === 401 || response.status === 403) {
-      throw new KomgaError(`Komga refused the login for "${options.username}" at ${baseUrl}`, response.status);
+      const message =
+        response.status === 403 && admin
+          ? `Komga refused this action for "${options.username}" — it needs an admin login (403)`
+          : `Komga refused the login for "${options.username}" at ${baseUrl}`;
+      throw new KomgaError(message, response.status);
     }
     if (!response.ok) {
       const detail = errorDetail(await response.text().catch(() => ""));
@@ -518,6 +538,82 @@ export function createKomgaProvider(options: KomgaOptions): SourceProvider {
         headers: { "content-type": "application/json" },
         body: JSON.stringify(body),
       });
+    },
+
+    /**
+     * Server management. Komga is ADMIN for every write here, and the file delete is permanent.
+     *
+     * There is no "remove from Komga library" that keeps the files: Komga's only series removal is
+     * deleting the book files from disk (`DELETE .../file`), so `removeFromLibrary` is deliberately
+     * absent and the UI says "delete files" instead of offering a safe-sounding removal.
+     */
+    manage: {
+      server: "komga",
+
+      async deleteSeriesFiles(seriesId) {
+        const native = seriesNativeFor(seriesId);
+        await json<void>(`/api/v1/series/${encodeURIComponent(native)}/file`, { method: "DELETE" }, true);
+        lastBooks.delete(seriesId);
+      },
+
+      async deleteBookFile(chapterId) {
+        const native = nativeFor(chapterId).replace(/^ch:/, "");
+        await json<void>(`/api/v1/books/${encodeURIComponent(native)}/file`, { method: "DELETE" }, true);
+      },
+
+      async scanLibrary(sourceId) {
+        const native = nativeFor(sourceId);
+        if (native === KOMGA_AGGREGATE_LIBRARY) {
+          // The aggregate source is every library: scan each one Komga lists, one request per library.
+          const libraries = await json<KomgaRawLibrary[]>("/api/v1/libraries");
+          for (const library of libraries) {
+            await json<void>(`/api/v1/libraries/${encodeURIComponent(library.id)}/scan`, { method: "POST" }, true);
+          }
+          return libraries.length;
+        }
+        await json<void>(`/api/v1/libraries/${encodeURIComponent(native)}/scan`, { method: "POST" }, true);
+        return 1;
+      },
+
+      async refreshSeries(seriesId) {
+        const native = seriesNativeFor(seriesId);
+        await json<void>(`/api/v1/series/${encodeURIComponent(native)}/metadata/refresh`, { method: "POST" }, true);
+        lastBooks.delete(seriesId);
+      },
+
+      async readMetadata(seriesId) {
+        const native = seriesNativeFor(seriesId);
+        const raw = await json<KomgaRawSeries>(`/api/v1/series/${encodeURIComponent(native)}`);
+        const meta = raw.metadata ?? {};
+        return {
+          title: meta.title ?? raw.name,
+          ...(meta.summary === undefined ? {} : { summary: meta.summary }),
+          ...(meta.status === undefined ? {} : { status: meta.status }),
+          ...(meta.publisher === undefined ? {} : { publisher: meta.publisher }),
+          ...(meta.language === undefined ? {} : { language: meta.language }),
+          tags: meta.tags ?? [],
+        };
+      },
+
+      async updateMetadata(seriesId, patch: ServerMetadataPatch) {
+        const native = seriesNativeFor(seriesId);
+        const body: Record<string, unknown> = {};
+        if (patch.title !== undefined) body.title = patch.title;
+        if (patch.summary !== undefined) body.summary = patch.summary;
+        if (patch.status !== undefined) body.status = patch.status;
+        if (patch.publisher !== undefined) body.publisher = patch.publisher;
+        if (patch.language !== undefined) body.language = patch.language;
+        if (patch.tags !== undefined) body.tags = patch.tags;
+        await json<void>(
+          `/api/v1/series/${encodeURIComponent(native)}/metadata`,
+          {
+            method: "PATCH",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify(body),
+          },
+          true,
+        );
+      },
     },
   };
 }

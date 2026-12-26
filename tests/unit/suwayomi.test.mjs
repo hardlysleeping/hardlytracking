@@ -20,10 +20,18 @@ function fixture() {
     calls.push({ url, init, query, variables });
     let data;
     if (query.includes('query Sources')) data = { sources: { nodes: [{ id: '1234567890123456789', name: 'Fixture', displayName: 'Fixture', lang: 'en' }] } };
+    else if (query.includes('query Categories')) data = { categories: { nodes: [{ id: 1, name: 'Default', default: true }, { id: 2, name: 'Reading', default: false, isDefaultCategory: false }] } };
+    else if (query.includes('query MangaCategories')) data = { manga: { categories: { nodes: [{ id: 2 }] } } };
+    else if (query.includes('query DownloadedChapters')) data = { chapters: { nodes: [{ id: 42, isDownloaded: false }, { id: 43, isDownloaded: true }, { id: 44, isDownloaded: true }] } };
     else if (query.includes('query Manga')) data = { manga: { id: 12, title: 'Fixture', thumbnailUrl: '/api/v1/manga/12/thumbnail' } };
     else if (query.includes('query Chapters')) data = { chapters: { nodes: [{ id: 42, name: 'Chapter', chapterNumber: 1, pageCount: 4, isRead: true, lastPageRead: 2 }] } };
     else if (query.includes('mutation Pages')) data = { fetchChapterPages: { pages: ['/api/v1/manga/12/chapter/1/page/0'] } };
     else if (query.includes('mutation SetRead')) data = { updateChapter: { chapter: { id: 42, isRead: variables.read } } };
+    else if (query.includes('mutation UpdateMangaLibrary')) data = { updateManga: { manga: { id: variables.input.id, inLibrary: variables.input.patch.inLibrary } } };
+    else if (query.includes('mutation DeleteDownloadedChapters')) data = { deleteDownloadedChapters: { chapters: variables.input.ids.map(id => ({ id })) } };
+    else if (query.includes('mutation UpdateMangaCategories')) data = { updateMangaCategories: { manga: { id: variables.input.id } } };
+    else if (query.includes('mutation CreateCategory')) data = { createCategory: { category: { id: 3, name: variables.input.name, default: false, isDefaultCategory: false } } };
+    else if (query.includes('mutation RefreshSeries')) data = { fetchMangaAndChapters: { manga: { id: variables.input.id }, chapters: [{ id: 42 }] } };
     else throw Error(query);
     return Response.json({ data });
   };
@@ -137,4 +145,39 @@ test('anonymous provider has no cover or page authorization and prefix installs 
   assert.equal((await p.details('mihon:12')).coverHeaders, undefined);
   assert.equal((await p.pages('mihon:ch:42'))[0].headers, undefined);
   assert.equal(f.calls[0].url, BASE + '/suwayomi/api/graphql');
+});
+
+test('management removes from library, deletes downloaded chapters, refreshes, and edits server categories with auth', async () => {
+  storage(); const f = fixture();
+  const p = createSuwayomiProvider({ ...settings, fetchImpl: f.fetchImpl, proxied: false });
+  const manage = p.manage;
+  assert.equal(manage.server, 'suwayomi');
+  assert.equal(manage.deleteSeriesFiles, undefined, 'Suwayomi has no manga file deletion');
+  assert.equal(manage.deleteBookFile, undefined);
+  const auth = 'Basic ' + Buffer.from('reader:päss').toString('base64');
+
+  await manage.removeFromLibrary('mihon:12');
+  assert.deepEqual(f.calls.at(-1).variables, { input: { id: 12, patch: { inLibrary: false } } });
+
+  assert.equal(await manage.deleteDownloads('mihon:12'), 2);
+  const deleteCall = f.calls.at(-1);
+  assert.deepEqual(deleteCall.variables, { input: { ids: [43, 44] } });
+
+  await manage.refreshSeries('mihon:12');
+  assert.deepEqual(f.calls.at(-1).variables, { input: { id: 12, fetchManga: true, fetchChapters: true } });
+
+  assert.deepEqual(await manage.categories(), [
+    { id: 1, name: 'Default', default: true },
+    { id: 2, name: 'Reading', default: false },
+  ]);
+  assert.deepEqual(await manage.categoriesForSeries('mihon:12'), [2]);
+
+  await manage.setCategories('mihon:12', [1, 2]);
+  assert.deepEqual(f.calls.at(-1).variables, {
+    input: { id: 12, patch: { clearCategories: true, addToCategories: [1, 2] } },
+  });
+
+  assert.deepEqual(await manage.createCategory('Later'), { id: 3, name: 'Later', default: false });
+  assert.deepEqual(f.calls.at(-1).variables, { input: { name: 'Later' } });
+  for (const call of f.calls) assert.equal(call.init.headers.authorization, auth);
 });
