@@ -290,6 +290,53 @@ export async function openLibraryProfile(options: OpenProfileOptions = {}): Prom
     return [...own.map(row => row.extensionId === BUILTIN_SUWAYOMI_ID ? { ...row, enabled: suwayomiEnabled() } : row), ...(await hostRegistry.list())];
   }
 
+  // A second toggle or removal must observe the first one's completed worker startup.
+  // Different extensions can still start independently, and a failed change is retryable.
+  const changes = new Map<string, Promise<void>>();
+  function inOrder<Args extends unknown[]>(
+    change: (extensionId: string, ...args: Args) => Promise<void>,
+  ) {
+    return (extensionId: string, ...args: Args): Promise<void> => {
+      const previous = changes.get(extensionId) ?? Promise.resolve();
+      const run = () => change(extensionId, ...args);
+      const next = previous.then(run, run).finally(() => {
+        if (changes.get(extensionId) === next) changes.delete(extensionId);
+      });
+      changes.set(extensionId, next);
+      return next;
+    };
+  }
+
+  async function toggleWorker<R extends { close?(): void }>(
+    row: InstalledExtension,
+    enabled: boolean,
+    workers: Map<string, { provider: SourceProvider; runtime: R }>,
+    start: () => Promise<{ provider: SourceProvider; runtime: R }>,
+  ): Promise<void> {
+    const live = workers.get(row.packageId);
+    if (!enabled) {
+      await store.putExtension({ ...row, enabled });
+      if (live !== undefined) {
+        const at = providers.indexOf(live.provider);
+        if (at >= 0) providers.splice(at, 1);
+        live.runtime.close?.();
+        workers.delete(row.packageId);
+      }
+      return;
+    }
+    if (live !== undefined) return;
+    // Only publish a running provider after both startup and persistence succeed.
+    const started = await start();
+    try {
+      await store.putExtension({ ...row, enabled });
+    } catch (error) {
+      started.runtime.close?.();
+      throw error;
+    }
+    providers.push(started.provider);
+    workers.set(row.packageId, started);
+  }
+
   const profile: LibraryProfile = {
     kind: "device",
     slug: LOCAL_PROFILE_SLUG,
@@ -616,93 +663,37 @@ export async function openLibraryProfile(options: OpenProfileOptions = {}): Prom
       registry.aidoku.set(pkg.info.id, { provider, runtime });
       return row;
     },
-    async setExtensionEnabled(extensionId: string, enabled: boolean): Promise<void> {
-      // A portable package has no host to tell and no APK to keep: its provider is a worker this
-      // profile owns, so the switch either starts one or stops one.
-      const portableRow = (await store.listExtensions()).find((row) => row.extensionId === extensionId && row.portable !== undefined);
-      if (portableRow?.portable !== undefined) {
-        await store.putExtension({ ...portableRow, enabled });
-        const live = registry.portable.get(portableRow.packageId);
-        if (!enabled) {
-          if (live !== undefined) {
-            const at = providers.indexOf(live.provider);
-            if (at >= 0) providers.splice(at, 1);
-            live.runtime.close?.();
-            registry.portable.delete(portableRow.packageId);
-          }
-          return;
-        }
-        if (live !== undefined) return;
-        const started = await startPortable(
-          { id: portableRow.packageId, kind: portableRow.portable.kind },
-          portableRow.portable.source,
-          portableConfig(portableRow.portable.kind),
-        );
-        const provider = createPortableProvider({
-          kind: portableRow.portable.kind,
-          packageId: portableRow.packageId,
-          ownsProgress: portableRow.portable.kind !== "komga" && portableRow.portable.kind !== "mihon",
-          runtime: started.runtime,
+    setExtensionEnabled: inOrder(async (extensionId: string, enabled: boolean) => {
+      const installed = await store.getExtension(extensionId);
+      if (installed?.portable !== undefined) {
+        const { packageId, portable } = installed;
+        return toggleWorker(installed, enabled, registry.portable, async () => {
+          const { kind, source } = portable;
+          const { runtime } = await startPortable({ id: packageId, kind }, source, portableConfig(kind));
+          const provider = createPortableProvider({
+            kind, packageId, ownsProgress: kind !== "komga" && kind !== "mihon", runtime,
+          });
+          return { provider, runtime };
         });
-        providers.push(provider);
-        registry.portable.set(portableRow.packageId, { provider, runtime: started.runtime });
-        return;
       }
-      // A Suwatte runner is a row and a worker of ours too, the same as a portable package: its text
-      // stays on the row, so the switch either starts a worker or stops one, with no repository in it.
-      const runnerRow = (await store.listExtensions()).find(
-        (row) => row.extensionId === extensionId && row.runner !== undefined,
-      );
-      if (runnerRow?.runner !== undefined) {
-        await store.putExtension({ ...runnerRow, enabled });
-        const live = registry.portable.get(runnerRow.packageId);
-        if (!enabled) {
-          if (live !== undefined) {
-            const at = providers.indexOf(live.provider);
-            if (at >= 0) providers.splice(at, 1);
-            live.runtime.close?.();
-            registry.portable.delete(runnerRow.packageId);
-          }
-          return;
-        }
-        if (live !== undefined) return;
-        const format = runnerRow.runner.format ?? "suwatte";
-        const opened = await openRunnerWorker({ packageId: runnerRow.packageId, source: runnerRow.runner.source, format });
-        const runtime = runtimeWithLang(opened.runtime, runnerRow.runner.metadata.languages?.[0]);
-        const provider = createRunnerProvider(format, runnerRow.packageId, runtime);
-        providers.push(provider);
-        registry.portable.set(runnerRow.packageId, { provider, runtime: runnerRuntime(opened) });
-        return;
-      }
-      // An Aidoku source is the same shape of worker-owned row: its wasm stays on the row, so the
-      // switch either starts a fresh runtime or stops the live one.
-      const aidokuLeaving = (await store.listExtensions()).find(
-        (row) => row.extensionId === extensionId && row.aidoku !== undefined,
-      );
-      if (aidokuLeaving?.aidoku !== undefined) {
-        if (enabled) requireAidokuTransport();
-        await store.putExtension({ ...aidokuLeaving, enabled });
-        const live = registry.aidoku.get(aidokuLeaving.packageId);
-        if (!enabled) {
-          if (live !== undefined) {
-            const at = providers.indexOf(live.provider);
-            if (at >= 0) providers.splice(at, 1);
-            live.runtime.close();
-            registry.aidoku.delete(aidokuLeaving.packageId);
-          }
-          return;
-        }
-        if (live !== undefined) return;
-        const runtime = await aidokuRuntimeFromRow(aidokuLeaving, options.aidokuSpawn);
-        if (runtime === null) return;
-        const provider = createAidokuProvider({
-          packageId: aidokuLeaving.packageId,
-          info: aidokuLeaving.aidoku.info,
-          runtime,
+      if (installed?.runner !== undefined) {
+        const { packageId, runner } = installed;
+        return toggleWorker(installed, enabled, registry.portable, async () => {
+          const format = runner.format ?? "suwatte";
+          const opened = await openRunnerWorker({ packageId, source: runner.source, format });
+          const runtime = runtimeWithLang(opened.runtime, runner.metadata.languages?.[0]);
+          const provider = createRunnerProvider(format, packageId, runtime);
+          return { provider, runtime: runnerRuntime(opened) };
         });
-        providers.push(provider);
-        registry.aidoku.set(aidokuLeaving.packageId, { provider, runtime });
-        return;
+      }
+      if (installed?.aidoku !== undefined) {
+        const { packageId, aidoku } = installed;
+        return toggleWorker(installed, enabled, registry.aidoku, async () => {
+          const runtime = await aidokuRuntimeFromRow(installed, options.aidokuSpawn);
+          if (runtime === null) throw new Error(`${packageId} has no Aidoku package`);
+          const provider = createAidokuProvider({ packageId, info: aidoku.info, runtime });
+          return { provider, runtime };
+        });
       }
       // A built-in has no host to tell: its provider reads this flag on the next call.
       if (isBuiltin(extensionId)) {
@@ -711,7 +702,7 @@ export async function openLibraryProfile(options: OpenProfileOptions = {}): Prom
         if (extensionId === BUILTIN_ARCHIVE_ID) switches.archive = enabled;
         if (extensionId === BUILTIN_SUWAYOMI_ID) {
           setSuwayomiEnabled(enabled);
-          await this.refreshSuwayomi();
+          await profile.refreshSuwayomi();
         }
         // The HT-Server's switch is the pairing decision: the address and token stay, its sources
         // stop being offered. Nothing else on this device changes.
@@ -725,9 +716,9 @@ export async function openLibraryProfile(options: OpenProfileOptions = {}): Prom
           if (enabled) {
             const next = await openHtServer(config);
             if (next.provider !== null) providers.push(next.provider);
-            this.htServer = next.host;
+            profile.htServer = next.host;
           } else {
-            this.htServer = null;
+            profile.htServer = null;
           }
         }
         return;
@@ -753,8 +744,8 @@ export async function openLibraryProfile(options: OpenProfileOptions = {}): Prom
       if (dalvik === null) return;
       const at = dalvik.extensions.findIndex((extension) => extension.extensionId === extensionId);
       if (at >= 0) dalvik.extensions[at] = next;
-    },
-    async uninstallExtension(extensionId: string): Promise<void> {
+    }),
+    uninstallExtension: inOrder(async (extensionId: string) => {
       // There is nothing to uninstall: the code is in the app. Refusing keeps a stray call from
       // deleting a row that would be re-seeded on the next launch and look like a bug.
       if (isBuiltin(extensionId)) throw new Error(`${extensionId} is built in; disable it instead`);
@@ -807,7 +798,7 @@ export async function openLibraryProfile(options: OpenProfileOptions = {}): Prom
       if (dalvik === null) return;
       const at = dalvik.extensions.findIndex((extension) => extension.extensionId === extensionId);
       if (at >= 0) dalvik.extensions.splice(at, 1);
-    },
+    }),
     cookies: jar,
     consent,
     async login(sourceId: string, loginOptions: { loginUrl?: string | null } = {}): Promise<LoginResult> {

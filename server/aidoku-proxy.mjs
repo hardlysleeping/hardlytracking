@@ -154,7 +154,11 @@ export async function serveAidoku(request, response, options = {}) {
   for (const [name, value] of Object.entries(request.headers)) {
     if (HEADER_ALLOW.has(name) && typeof value === "string" && value !== "") headers[name] = value;
   }
-  // The source's own headers win over browser-generated ones.
+  // Same-origin XHR attaches the app's cookies and page context automatically. Only
+  // the source envelope can supply these values for a third-party destination.
+  delete headers.cookie;
+  delete headers.origin;
+  delete headers.referer;
   Object.assign(headers, envelope);
   if (!headers["user-agent"]) headers["user-agent"] = DEFAULT_USER_AGENT;
   // Plain bytes in, plain bytes out: no compressed upstream body whose encoding we would

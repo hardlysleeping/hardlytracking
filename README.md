@@ -4,14 +4,20 @@ A cross-platform manga reader with a Mihon/Komikku source layer, built on the
 architecture of HardlyReader: one Svelte 5 app, one `SourceProvider` seam, and the
 same UI on web/PWA and (later) packaged apps.
 
-**Status: iPhone-first web MVP, and it reads.** Add a Mihon extension repository by URL, install an extension
-from it, browse a source, open a series, read a chapter — all through a real extension host. The
-library remembers where you were and offers it back.
+**Status: it reads on every platform.** The web/PWA app, the Tauri desktop build (Windows, macOS,
+Linux), the Android APK and the unsigned iPhone build all install extensions, browse a source, open
+a series and read a chapter through a real extension host. The iPhone build carries an embedded
+OpenJDK Zero runtime, so Mihon APK extensions run on-device with no server; next to Mihon APKs the
+host runs Suwatte `.stt` sources and PaperBack 0.9 `index.js` sources in an app worker, and the
+built-ins cover Komga, Suwayomi, Internet Archive and HT-Server. The library remembers where you
+were and offers it back.
 
-**Next milestone is the standalone iPhone build** (priority 1, owner's order): the same app with an
-embedded OpenJDK Zero runtime behind a Tauri plugin, so Mihon APK extensions run on-device with no
-server, no Suwayomi and no LAN. The stack is real, not speculative — see `BACKLOG.md` and the native
-MVP boundary in the plan.
+<p align="center">
+  <img src="docs/app-store/screenshots/iphone-6.5/00-welcome.png" width="200" alt="Welcome screen">
+  <img src="docs/app-store/screenshots/iphone-6.5/01-library.png" width="200" alt="Library">
+  <img src="docs/app-store/screenshots/iphone-6.5/02-series.png" width="200" alt="Series page">
+  <img src="docs/app-store/screenshots/iphone-6.5/05-reader.png" width="200" alt="Reader">
+</p>
 
 ## What runs today
 
@@ -203,8 +209,8 @@ docker run -d --name hardlytracking -p 8460:8460 \
   ghcr.io/hardlysleeping/hardlytracking:latest
 ```
 
-**The package is private, like this repository** — an anonymous `docker pull` is refused, and so is a
-token without the scope. Either build it from a clone (`docker compose build`, no registry involved)
+**The package is private** — an anonymous `docker pull` is refused, and so is a token without the
+scope. Either build it from a clone (`docker compose build`, no registry involved)
 or log in first with a GitHub token that carries `read:packages`:
 
 ```sh
@@ -236,7 +242,7 @@ against: `ghcr.io/suwayomi/suwayomi-server:v2.4.2366`.
 ## Gates
 
 ```bash
-npm test         # node --test, no network (24 tests)
+npm test         # node --test, no network
 npx tsc --noEmit
 npm run build
 npm run smoke        # live, needs the runtime on :4567
@@ -250,8 +256,9 @@ physical iPhone, and no Komga/Suwayomi/PWA work starts while a hard gate fails.
 
 ## Not built yet
 
-Tauri desktop and packaged apps, the embedded runtime, the iOS embedded-JVM plugin, the
-Komga provider (needs credentials), Mihon/Komikku backup import, downloads and sync.
+Automatic cross-device sync is built and tested but deliberately not wired into the app (see
+"Free, and what is paid"), and the Aidoku worker provider is still a plan
+(`docs/aidoku-wasm-spike.md`). Everything in the Install table above is built and released.
 See `BACKLOG.md` and `KANBAN.md`.
 
 ## Install links and repositories
