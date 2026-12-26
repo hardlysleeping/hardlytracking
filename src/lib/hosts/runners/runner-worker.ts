@@ -159,8 +159,8 @@ export async function openRunnerWorker(options: OpenRunnerWorkerOptions): Promis
     }
   });
 
-  post({ type: "runner", protocol: PORTABLE_PROTOCOL, packageId: options.packageId, source: options.source, format });
   try {
+    post({ type: "runner", protocol: PORTABLE_PROTOCOL, packageId: options.packageId, source: options.source, format });
     await withDeadline(ready, deadline, `${options.packageId} loading`);
   } catch (error) {
     worker.terminate();

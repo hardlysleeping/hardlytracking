@@ -157,8 +157,8 @@ export async function openPortableWorker(options: OpenPortableWorkerOptions): Pr
     }
   });
 
-  post({ type: "load", protocol: 1, packageId: options.packageId, source: options.source, config: options.config ?? {} });
   try {
+    post({ type: "load", protocol: 1, packageId: options.packageId, source: options.source, config: options.config ?? {} });
     await withDeadline(ready, deadline, `${options.packageId} loading`);
   } catch (error) {
     worker.terminate();

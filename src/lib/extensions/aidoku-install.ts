@@ -12,8 +12,7 @@
 import type { InstalledExtension } from "../../api/dalvik";
 import type { Source } from "../../api/source";
 import { splitId } from "../../api/source";
-import { hasLocalServer, withToken } from "../host";
-import { repoProxyUrl } from "./repository";
+import { repoFetchUrl } from "./repository";
 import type { ExtensionEntry } from "./index";
 import { unpackAidokuPackage, type AidokuPackage, type AidokuSourceInfo } from "../hosts/wasm/aidoku-package";
 import { missingImports } from "../hosts/wasm/abi";
@@ -38,7 +37,7 @@ export function aidokuExtensionId(packageId: string): string {
 
 /** Where an Aidoku package is fetched from — same proxy/token rule as repository downloads. */
 export function aidokuPackageUrl(target: string): string {
-  return hasLocalServer() ? repoProxyUrl(target) : withToken(target);
+  return repoFetchUrl(target);
 }
 
 export async function downloadAidokuPackage(

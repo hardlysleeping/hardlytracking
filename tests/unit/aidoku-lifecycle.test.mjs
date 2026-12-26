@@ -148,7 +148,7 @@ test("downloadAidokuPackage follows the repository URL, rejects bad status, and 
     assert.equal(bytes.byteLength, aix.byteLength);
     assert.equal(Buffer.compare(Buffer.from(bytes), Buffer.from(aix)), 0);
 
-    // No local server: direct URL, with the paired-host token when there is one.
+    // No local server: a third-party repository must never receive the pairing token.
     globalThis.localStorage = {
       getItem: (key) => (key === "hardlytracking.token" ? "tok" : null),
       setItem() {},
@@ -162,7 +162,10 @@ test("downloadAidokuPackage follows the repository URL, rejects bad status, and 
         return new Response(aix, { status: 200 });
       },
     );
-    assert.equal(directUrl, "https://repo.test/ar.aasq.aix?token=tok");
+    assert.equal(directUrl, "https://repo.test/ar.aasq.aix");
+    globalThis.location = LOCAL_SERVER;
+    assert.equal(aidokuPackageUrl(directUrl), `/api/repo?url=${encodeURIComponent(directUrl)}&token=tok`);
+    delete globalThis.location;
     if (previousStorage === undefined) delete globalThis.localStorage;
     else globalThis.localStorage = previousStorage;
 
@@ -541,4 +544,43 @@ test("listExtensions keeps an Aidoku row on a host-backed profile", async () => 
     else globalThis.location = previousLocation;
     globalThis.fetch = previousFetch;
   }
+});
+
+test("failed Aidoku enable leaves the row disabled and allows a clean retry", async () => {
+  const factory = workerFactory((index) => index === 1 ? "failed:boot failed" : "ready");
+  const profile = await openProfile(factory.spawn);
+  const { extensionId } = await profile.installAidoku({ aix, enabled: false });
+  await assert.rejects(profile.setExtensionEnabled(extensionId, true), /boot failed/);
+  assert.equal((await profile.store.getExtension(extensionId)).enabled, false);
+  assert.equal(factory.workers[1].terminated, true);
+  assert.equal(profile.providers.some((p) => p.kind === "aidoku"), false);
+  await profile.setExtensionEnabled(extensionId, true);
+  assert.equal((await profile.store.getExtension(extensionId)).enabled, true);
+  assert.equal(profile.providers.filter((p) => p.kind === "aidoku").length, 1);
+  await profile.setExtensionEnabled(extensionId, false);
+});
+
+test("a failed enable write closes the new worker without registering it", async (t) => {
+  const factory = workerFactory();
+  const profile = await openProfile(factory.spawn);
+  const { extensionId } = await profile.installAidoku({ aix, enabled: false });
+  t.mock.method(profile.store, "putExtension", async () => { throw new Error("disk full"); });
+  await assert.rejects(profile.setExtensionEnabled(extensionId, true), /disk full/);
+  assert.equal((await profile.store.getExtension(extensionId)).enabled, false);
+  assert.ok(factory.workers.every((worker) => worker.terminated));
+  assert.equal(profile.providers.some((p) => p.kind === "aidoku"), false);
+});
+
+test("overlapping toggles and uninstall leave no duplicate or orphaned workers", async () => {
+  const factory = workerFactory();
+  const profile = await openProfile(factory.spawn);
+  const { extensionId } = await profile.installAidoku({ aix, enabled: false });
+  const toggle = (enabled) => profile.setExtensionEnabled(extensionId, enabled);
+  await Promise.all([toggle(true), toggle(true)]);
+  assert.equal(factory.workers.filter((worker) => !worker.terminated).length, 1);
+  assert.equal(profile.providers.filter((p) => p.kind === "aidoku").length, 1);
+  await Promise.all([toggle(false), toggle(true), profile.uninstallExtension(extensionId)]);
+  assert.equal(await profile.store.getExtension(extensionId), undefined);
+  assert.ok(factory.workers.every((worker) => worker.terminated));
+  assert.equal(profile.providers.some((p) => p.kind === "aidoku"), false);
 });

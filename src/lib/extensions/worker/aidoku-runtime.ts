@@ -208,16 +208,15 @@ export async function openAidokuWorker(options: OpenAidokuWorkerOptions): Promis
     }
   });
 
-  post({
-    type: "load",
-    protocol: AIDOKU_PROTOCOL,
-    packageId,
-    wasmBase64: encodeBase64(options.wasm),
-    info: options.info,
-    config: options.config,
-  });
-
   try {
+    post({
+      type: "load",
+      protocol: AIDOKU_PROTOCOL,
+      packageId,
+      wasmBase64: encodeBase64(options.wasm),
+      info: options.info,
+      config: options.config,
+    });
     await withDeadline(ready, deadline, `${packageId} loading`);
   } catch (error) {
     stopped = true;
