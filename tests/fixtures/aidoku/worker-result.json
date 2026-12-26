@@ -1,0 +1,237 @@
+{
+  "package": {
+    "id": "ar.aasq",
+    "name": "3asq",
+    "version": 3,
+    "minAppVersion": "0.8.3",
+    "aixBytes": 116464
+  },
+  "proxyLogs": [
+    {
+      "target": "https://3asq.online/?s=naruto&post_type=wp-manga",
+      "method": "GET",
+      "status": 200,
+      "bytes": 148598,
+      "ms": 2244.2301559999996,
+      "finalUrl": "https://3asq.online/?s=naruto&post_type=wp-manga",
+      "contentType": "text/html; charset=UTF-8"
+    }
+  ],
+  "worker": {
+    "ok": true,
+    "query": "naruto",
+    "page": 1,
+    "sourceLogs": [],
+    "partialResults": [],
+    "aborted": false,
+    "counts": {
+      "std.buffer_len": 58,
+      "std.read_buffer": 58,
+      "defaults.get": 1,
+      "net.init": 1,
+      "net.set_url": 1,
+      "net.send": 1,
+      "net.get_status_code": 1,
+      "net.html": 1,
+      "std.destroy": 103,
+      "html.select_first": 9,
+      "html.select": 5,
+      "html.size": 5,
+      "html.get": 33,
+      "html.attr": 6,
+      "html.own_text": 3,
+      "html.text": 1,
+      "html.data": 30,
+      "html.html": 16
+    },
+    "selectorCalls": [
+      {
+        "fn": "select_first",
+        "selector": "nav.navigation-ajax",
+        "hits": 0
+      },
+      {
+        "fn": "select",
+        "selector": "div.c-tabs-item__content , .manga__item",
+        "hits": 3
+      },
+      {
+        "fn": "select_first",
+        "selector": "div.post-title a",
+        "hits": 1
+      },
+      {
+        "fn": "select_first",
+        "selector": "img",
+        "hits": 1
+      },
+      {
+        "fn": "select",
+        "selector": ".manga-title-badges",
+        "hits": 0
+      },
+      {
+        "fn": "select_first",
+        "selector": "div.post-title a",
+        "hits": 1
+      },
+      {
+        "fn": "select_first",
+        "selector": "img",
+        "hits": 1
+      },
+      {
+        "fn": "select",
+        "selector": ".manga-title-badges",
+        "hits": 0
+      },
+      {
+        "fn": "select_first",
+        "selector": "div.post-title a",
+        "hits": 1
+      },
+      {
+        "fn": "select_first",
+        "selector": "img",
+        "hits": 1
+      },
+      {
+        "fn": "select",
+        "selector": ".manga-title-badges",
+        "hits": 0
+      },
+      {
+        "fn": "select_first",
+        "selector": ".c-blog__heading .h4",
+        "hits": 1
+      },
+      {
+        "fn": "select",
+        "selector": "script",
+        "hits": 46
+      },
+      {
+        "fn": "select_first",
+        "selector": "div.nav-previous, nav.navigation-ajax, a.nextpostslink",
+        "hits": 0
+      }
+    ],
+    "attrCalls": {
+      "abs:href": 3,
+      "data-src": 3
+    },
+    "defaultsCalls": [
+      {
+        "key": "adultContent",
+        "result": -2
+      }
+    ],
+    "netSends": [
+      {
+        "url": "https://3asq.online/?s=naruto&post_type=wp-manga",
+        "method": "GET",
+        "finalUrl": "https://3asq.online/?s=naruto&post_type=wp-manga",
+        "status": 200,
+        "bytes": 148598,
+        "workerMs": 2249.2999999821186
+      }
+    ],
+    "htmlParses": [
+      {
+        "bytes": 148598,
+        "baseUri": "https://3asq.online/?s=naruto&post_type=wp-manga",
+        "ms": 20.69999998807907
+      }
+    ],
+    "parseDateCalls": [],
+    "wasmBytes": 247120,
+    "compileMs": 2.7999999821186066,
+    "instantiateMs": 0.20000001788139343,
+    "memoryPagesAtStart": 17,
+    "importCounts": {
+      "html": 15,
+      "std": 5,
+      "env": 3,
+      "net": 9,
+      "defaults": 1
+    },
+    "exports": [
+      "memory",
+      "free_result",
+      "get_image_request",
+      "get_manga_update",
+      "get_page_list",
+      "get_search_manga_list",
+      "handle_deep_link",
+      "handle_key_migration",
+      "start"
+    ],
+    "startMs": 0.19999998807907104,
+    "callMs": 2279,
+    "resultPtr": 1115904,
+    "result": {
+      "kind": "ok",
+      "length": 451,
+      "payloadLength": 443,
+      "capacity": 516,
+      "payloadHex": "031e2f6d616e67612f6e617275746f2d6469676974616c2d636f6c6f7265642f1a4e617275746f20e28093204469676974616c20436f6c6f726564014468747470733a2f2f336173712e6f6e6c696e652f77702d636f6e74656e742f75706c6f6164732f323032322f30312f494d475f333130302d313933783237382e6a70656700000000000000000000003f2f6d616e67612f6e617275746f2d67616964656e2d6e616e616461696d652d686f6b6167652d746f2d616b6169726f2d6e6f2d68616e617473757a756b692f384e617275746f2047616964656e3a204e616e616461696d6520486f6b61676520746f20416b6169726f206e6f2048616e617473757a756b69014368747470733a2f2f336173712e6f6e6c696e652f77702d636f6e74656e742f75706c6f6164732f323032302f30322f3136313736326c2d313933783237382e6a70656700000000000000000000000e2f6d616e67612f6e617275746f2f064e617275746f014268747470733a2f2f336173712e6f6e6c696e652f77702d636f6e74656e742f75706c6f6164732f323031392f30342f3131373638316c2d313933783237382e6a7067000000000000000000000000"
+    },
+    "decoded": {
+      "declaredEntries": 3,
+      "entries": [
+        {
+          "key": "/manga/naruto-digital-colored/",
+          "title": "Naruto – Digital Colored",
+          "cover": "https://3asq.online/wp-content/uploads/2022/01/IMG_3100-193x278.jpeg",
+          "artists": null,
+          "authors": null,
+          "description": null,
+          "url": null,
+          "tags": null,
+          "status": "unknown",
+          "contentRating": "unknown",
+          "viewer": "unknown",
+          "updateStrategy": "always",
+          "nextUpdateTime": null,
+          "chapters": null
+        },
+        {
+          "key": "/manga/naruto-gaiden-nanadaime-hokage-to-akairo-no-hanatsuzuki/",
+          "title": "Naruto Gaiden: Nanadaime Hokage to Akairo no Hanatsuzuki",
+          "cover": "https://3asq.online/wp-content/uploads/2020/02/161762l-193x278.jpeg",
+          "artists": null,
+          "authors": null,
+          "description": null,
+          "url": null,
+          "tags": null,
+          "status": "unknown",
+          "contentRating": "unknown",
+          "viewer": "unknown",
+          "updateStrategy": "always",
+          "nextUpdateTime": null,
+          "chapters": null
+        },
+        {
+          "key": "/manga/naruto/",
+          "title": "Naruto",
+          "cover": "https://3asq.online/wp-content/uploads/2019/04/117681l-193x278.jpg",
+          "artists": null,
+          "authors": null,
+          "description": null,
+          "url": null,
+          "tags": null,
+          "status": "unknown",
+          "contentRating": "unknown",
+          "viewer": "unknown",
+          "updateStrategy": "always",
+          "nextUpdateTime": null,
+          "chapters": null
+        }
+      ],
+      "hasNextPage": false,
+      "trailingBytes": 0,
+      "parseError": null
+    },
+    "totalMs": 2285.2999999821186
+  }
+}
