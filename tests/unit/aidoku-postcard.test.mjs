@@ -48,6 +48,16 @@ test("a truncated real payload throws a named truncation error", () => {
   assert.throws(() => decodeMangaPageResult(new Uint8Array()), /truncated/);
 });
 
+test("trailing bytes after hasNext are rejected by name", () => {
+  const extended = new Uint8Array(payload.length + 1);
+  extended.set(payload);
+  extended[payload.length] = 0x00;
+  assert.throws(
+    () => decodeMangaPageResult(extended),
+    /trailing bytes after MangaPageResult/,
+  );
+});
+
 test("the reader exposes offset, remaining, varints, strings and bytes", () => {
   const reader = new PostcardReader(new Uint8Array([0x03, 0x7f, 0x80, 0x01, 0x02, 0x41, 0x42]));
   assert.equal(reader.offset, 0);

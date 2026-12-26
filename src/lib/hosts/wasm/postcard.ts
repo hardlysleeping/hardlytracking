@@ -192,5 +192,8 @@ export function decodeMangaPageResult(payload: Uint8Array): AidokuMangaPageResul
   const entries: AidokuManga[] = [];
   for (let index = 0; index < count; index += 1) entries.push(readManga(reader));
   const hasNext = reader.readBool();
+  if (reader.remaining !== 0) {
+    throw new Error(`trailing bytes after MangaPageResult: ${reader.remaining}`);
+  }
   return { entries, hasNext };
 }
