@@ -24,6 +24,7 @@ import { request as httpsRequest } from "node:https";
 import { upstreamPath } from "./upstream-path.mjs";
 import { komgaTarget } from "./komga-target.mjs";
 import { serveSuwayomi } from "./suwayomi-target.mjs";
+import { serveAidoku } from "./aidoku-proxy.mjs";
 import { networkInterfaces } from "node:os";
 import { Readable, Transform } from "node:stream";
 import { pipeline } from "node:stream/promises";
@@ -633,6 +634,9 @@ const server = createServer((request, response) => {
     // DELETE and PATCH are how a phone uninstalls and disables a PC's extension; a preflight that
     // does not list them is a request the browser never sends.
     response.setHeader("Access-Control-Allow-Methods", "GET, POST, PATCH, DELETE, OPTIONS");
+    // The Aidoku transport follows redirects upstream and reports where it landed; without this
+    // the page cannot read that header and sees every response as the requested URL.
+    response.setHeader("Access-Control-Expose-Headers", "x-aidoku-final-url");
     if (request.method === "OPTIONS") {
       response.writeHead(204);
       response.end();
@@ -673,6 +677,8 @@ const server = createServer((request, response) => {
     ? serveAasa
     : path === "/api/repo"
     ? serveRepo
+    : path === "/api/aidoku"
+    ? serveAidoku
     : path === "/api/img"
     ? (req, res) => serveUpstream(req, res, "image")
     : path === "/api/file"
