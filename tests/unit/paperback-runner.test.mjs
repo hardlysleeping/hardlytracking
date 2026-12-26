@@ -258,6 +258,7 @@ test("a Paperback source that cannot boot is a warning naming it", async () => {
 
 test("the Extensions screen offers Install for a Paperback row", () => {
   assert.deepEqual(installRoute({ ecosystem: "paperback" }), { host: "paperback-js" });
-  // Aidoku is still hostless: this change must not have quietly claimed another ecosystem.
-  assert.equal(installRoute({ ecosystem: "aidoku" }).host, null);
+  // Aidoku now has its own Worker host; an unknown ecosystem is still hostless.
+  assert.deepEqual(installRoute({ ecosystem: "aidoku" }), { host: "aidoku-wasm", label: "Aidoku" });
+  assert.equal(installRoute({ ecosystem: "unknown" }).host, null);
 });

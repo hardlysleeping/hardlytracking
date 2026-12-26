@@ -1049,9 +1049,9 @@ import { probeWebdav } from "../api/webdav";
                 >
                   {installing === entry.pkg ? (library.extensionHostStarting ? "Starting runtime…" : "Installing…") : state === "new" ? "Install" : state === "update" ? "Update" : state === "downgrade" ? "Reinstall" : "Installed"}
                 </button>
-                {#if library.htServer !== null}
+                {#if library.htServer !== null && route.host !== "aidoku-wasm"}
                   <!-- A second, separate list: the PC's extensions are the PC's, and installing there
-                       must not touch what this device runs. -->
+                       must not touch what this device runs. An Aidoku `.aix` is not an APK to send. -->
                   <button
                     class="btn ghost"
                     disabled={installingOnHost === entry.pkg}
