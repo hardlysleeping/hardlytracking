@@ -65,6 +65,8 @@ test('aidokuTarget validates scheme, host and method', () => {
     'http://10.0.0.2/',
     'http://172.16.0.1/',
     'http://[::1]/',
+    'http://[::]/x',
+    'http://[0:0:0:0:0:0:0:0]/x',
     'http://reader.local/',
     'http://169.254.169.254/',
     'http://[::ffff:7f00:1]:1234/x',
@@ -191,6 +193,8 @@ test('bad targets, bad methods and private hosts are refused with the documented
     assert.equal((await fetch(origin + route('http://192.168.1.5/'))).status, 403);
     assert.equal((await fetch(origin + route('http://[::ffff:7f00:1]:1/x'))).status, 403);
     assert.equal((await fetch(origin + route('http://[::ffff:127.0.0.1]/x'))).status, 403);
+    assert.equal((await fetch(origin + route('http://[::]/x'))).status, 403);
+    assert.equal((await fetch(origin + route('http://[0:0:0:0:0:0:0:0]/x'))).status, 403);
     assert.equal((await fetch(origin + route('https://example.com/'), { method: 'PUT', body: 'x' })).status, 405);
   } finally {
     await close(proxy);
@@ -374,7 +378,7 @@ test('hostnames resolving to private addresses are refused with 403 and never fe
   const base = await listen(upstream);
   const fetchImpl = publicFetch(TEST_ORIGIN, base);
   try {
-    for (const address of ['127.0.0.1', '::ffff:10.0.0.1']) {
+    for (const address of ['127.0.0.1', '::ffff:10.0.0.1', '::', '0:0:0:0:0:0:0:0']) {
       const proxy = createServer((req, res) =>
         serveAidoku(req, res, { fetchImpl, lookup: async () => [{ address, family: address.includes('.') ? 4 : 6 }] }),
       );
@@ -389,6 +393,29 @@ test('hostnames resolving to private addresses are refused with 403 and never fe
     }
     assert.deepEqual(hits, []);
   } finally {
+    await close(upstream);
+  }
+});
+
+test('the IPv6 unspecified literal is refused with 403 and never fetched', async () => {
+  const hits = [];
+  const upstream = createServer((req, res) => {
+    hits.push(req.url);
+    res.writeHead(200, { 'content-type': 'text/plain' });
+    res.end('secret');
+  });
+  const base = await listen(upstream);
+  const proxy = proxyServer(base);
+  const origin = await listen(proxy);
+  try {
+    for (const target of ['http://[::]/secret', 'http://[0:0:0:0:0:0:0:0]/secret']) {
+      const response = await fetch(origin + route(target));
+      assert.equal(response.status, 403, target);
+      await response.text();
+    }
+    assert.deepEqual(hits, []);
+  } finally {
+    await close(proxy);
     await close(upstream);
   }
 });

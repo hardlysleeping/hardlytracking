@@ -48,10 +48,16 @@ export function mappedIPv4(host) {
   return `${groups[6] >> 8}.${groups[6] & 255}.${groups[7] >> 8}.${groups[7] & 255}`;
 }
 
+/** `::` in any spelling (`::`, `::0`, `0:0:0:0:0:0:0:0`), optionally zoned. */
+function unspecifiedIPv6(host) {
+  const plain = host.split("%")[0];
+  return isIP(plain) === 6 && /^[0:]+$/.test(plain);
+}
+
 /** Loopback, RFC1918, link-local, CGNAT (tailnet) — and `.local`, which is mDNS on your own LAN. */
 export function privateHost(hostname) {
   const host = String(hostname ?? "").toLowerCase().replace(/^\[|\]$/g, "");
-  if (host === "::1" || host === "0.0.0.0") return true;
+  if (host === "::1" || host === "0.0.0.0" || unspecifiedIPv6(host)) return true;
   if (host.endsWith(".local") || host.endsWith(".internal") || host.endsWith(".lan")) return true;
   if (/^(fc|fd|fe80)/i.test(host)) return true;
   const mapped = mappedIPv4(host);

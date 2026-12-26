@@ -23,6 +23,13 @@ test("a public Komga is refused: those do not need the proxy, and this must not 
   assert.match(routed.error, /your own network/);
   assert.equal(privateHost("komga.example.com"), false);
   assert.equal(privateHost("8.8.8.8"), false);
+  assert.equal(privateHost("2001:db8::1"), false);
+});
+
+test("the IPv6 unspecified address is treated as private, including expanded spellings", () => {
+  for (const host of ["::", "[::]", "0:0:0:0:0:0:0:0", "::0", "0::"]) {
+    assert.equal(privateHost(host), true, host);
+  }
 });
 
 test("a path that tries to leave the origin stays on it", () => {
