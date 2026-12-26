@@ -5,9 +5,11 @@
  * downloaded extension has no other network path, so this route is the one place its
  * requests leave the browser: http(s) only, never a private address, GET/POST only,
  * allow-listed request headers only, and bounded request/response sizes and time.
- * Redirects are followed by `fetch`, and the landed URL is returned in
- * `x-aidoku-final-url` (percent-encoded) so the extension sees the final address.
+ * Redirects are followed manually, one validated hop at a time, and the landed URL is
+ * returned in `x-aidoku-final-url` (percent-encoded) so the extension sees the final address.
  */
+import { isIP } from "node:net";
+import { lookup as dnsLookup } from "node:dns/promises";
 import { privateHost } from "./komga-target.mjs";
 
 export const AIDOKU_REQUEST_MAX_BYTES = 4 * 1024 * 1024;
@@ -60,6 +62,31 @@ function refuse(response, status, error) {
   response.end(JSON.stringify({ error }));
 }
 
+/**
+ * Reject a hostname whose resolved addresses include any private/loopback target.
+ * IP literals were already checked by aidokuTarget and skip lookup. This runs before
+ * fetch; a hostname whose answer changes between lookup and fetch (DNS rebinding)
+ * remains a time-of-check/time-of-use limitation because fetch resolves independently.
+ */
+async function privateResolution(hostname, lookupHost) {
+  const host = hostname.replace(/^\[|\]$/g, "");
+  if (isIP(host) !== 0) return null;
+  let rows;
+  try {
+    rows = await lookupHost(host);
+  } catch {
+    return { status: 502, error: "could not resolve host" };
+  }
+  const list = Array.isArray(rows) ? rows : rows ? [rows] : [];
+  if (list.length === 0) return { status: 502, error: "could not resolve host" };
+  for (const row of list) {
+    const address = typeof row === "string" ? row : row?.address;
+    if (typeof address !== "string") return { status: 502, error: "could not resolve host" };
+    if (privateHost(address)) return { status: 403, error: "private address refused" };
+  }
+  return null;
+}
+
 export async function serveAidoku(request, response, options = {}) {
   const incoming = new URL(request.url ?? "/", "http://localhost");
   const method = request.method ?? "GET";
@@ -106,6 +133,8 @@ export async function serveAidoku(request, response, options = {}) {
   // tests drive a real local upstream through a public-looking origin without weakening
   // the privateHost guard or exposing any guard-disabling switch to the running server.
   const doFetch = options.fetchImpl ?? globalThis.fetch;
+  const lookupHost =
+    options.lookup ?? ((host) => dnsLookup(host, { all: true, verbatim: true }));
   const controller = new AbortController();
   let timedOut = false;
   const timer = setTimeout(() => {
@@ -114,6 +143,11 @@ export async function serveAidoku(request, response, options = {}) {
   }, deadlineMs);
 
   try {
+    const initialResolution = await privateResolution(new URL(target.url).hostname, lookupHost);
+    if (initialResolution !== null) {
+      refuse(response, initialResolution.status, initialResolution.error);
+      return;
+    }
     const redirectStatuses = new Set([301, 302, 303, 307, 308]);
     const maxRedirects = 5;
     let currentUrl = target.url;
@@ -168,6 +202,13 @@ export async function serveAidoku(request, response, options = {}) {
         refuse(response, hop.status, hop.error);
         return;
       }
+      const hopResolution = await privateResolution(new URL(hop.url).hostname, lookupHost);
+      if (hopResolution !== null) {
+        refuse(response, hopResolution.status, hopResolution.error);
+        return;
+      }
+      // Do not carry the client's cookies across an origin boundary.
+      if (new URL(hop.url).origin !== new URL(currentUrl).origin) delete headers.cookie;
       hops += 1;
       currentUrl = hop.url;
       currentMethod = nextMethod;

@@ -22,7 +22,7 @@
 import { createServer, request as httpRequest } from "node:http";
 import { request as httpsRequest } from "node:https";
 import { upstreamPath } from "./upstream-path.mjs";
-import { komgaTarget, privateHost } from "./komga-target.mjs";
+import { komgaTarget, mappedIPv4 } from "./komga-target.mjs";
 import { serveSuwayomi } from "./suwayomi-target.mjs";
 import { serveAidoku } from "./aidoku-proxy.mjs";
 import { networkInterfaces } from "node:os";
@@ -423,6 +423,22 @@ const FILE_DEADLINE_MS = 300_000;
  */
 const FILE_TYPES = /^(application\/(pdf|zip|x-cbz|vnd\.comicbook\+zip|x-rar-compressed|vnd\.rar|octet-stream)|image\/vnd\.rar)/i;
 const HEADER_ALLOW = new Set(["user-agent", "referer", "origin", "accept", "accept-language", "cookie"]);
+
+/**
+ * `/api/img` and `/api/file` keep their historical narrower policy — no tailnet or
+ * `.lan` refusal — while sharing the IPv4-mapped IPv6 unwrap with the Komga/Aidoku guard.
+ */
+function privateHost(hostname) {
+  const host = hostname.toLowerCase().replace(/^\[|\]$/g, "");
+  if (host === "localhost" || host.endsWith(".local") || host.endsWith(".internal")) return true;
+  if (/^127\./.test(host) || host === "::1" || host === "0.0.0.0") return true;
+  if (/^10\./.test(host) || /^192\.168\./.test(host)) return true;
+  if (/^172\.(1[6-9]|2\d|3[01])\./.test(host)) return true;
+  if (/^169\.254\./.test(host) || /^fc|^fd|^fe80/i.test(host)) return true;
+  const mapped = mappedIPv4(host);
+  if (mapped !== null) return privateHost(mapped);
+  return false;
+}
 
 /**
  * Fetch one URL on the browser's behalf and hand back what it answered.

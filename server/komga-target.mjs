@@ -19,7 +19,7 @@ import { isIP } from "node:net";
 const PRIVATE_HOST = /^(localhost|127\.|10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|169\.254\.|100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.)/i;
 
 /** The IPv4 address embedded in an IPv4-mapped IPv6 host, or null for anything else. */
-function mappedIPv4(host) {
+export function mappedIPv4(host) {
   if (isIP(host) !== 6) return null;
   let plain = host.split("%")[0].toLowerCase();
   // A dotted tail is legal in a raw hostname (`::ffff:127.0.0.1`); turn it into two hex groups.

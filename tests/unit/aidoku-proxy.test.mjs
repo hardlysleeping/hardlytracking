@@ -19,6 +19,8 @@ import { publicFetch } from '../fixtures/aidoku-test-fetch.mjs';
 // and the test-only fetch adapter maps it to the local upstream server, so every request
 // still goes through the real HTTP server and the real production code path.
 const TEST_ORIGIN = 'https://example.test';
+const TEST_IP_ORIGIN = 'http://93.184.216.34';
+const PUBLIC_LOOKUP = async () => [{ address: '93.184.216.34', family: 4 }];
 const route = upstreamUrl => '/api/aidoku?url=' + encodeURIComponent(upstreamUrl);
 
 async function listen(server) {
@@ -30,9 +32,9 @@ async function close(server) {
   server.closeAllConnections();
   await new Promise(resolve => server.close(resolve));
 }
-function proxyServer(upstreamBase, options = {}) {
-  const fetchImpl = publicFetch(TEST_ORIGIN, upstreamBase);
-  return createServer((req, res) => serveAidoku(req, res, { fetchImpl, ...options }));
+function proxyServer(upstreamBase, options = {}, origins = TEST_ORIGIN) {
+  const fetchImpl = publicFetch(origins, upstreamBase);
+  return createServer((req, res) => serveAidoku(req, res, { fetchImpl, lookup: PUBLIC_LOOKUP, ...options }));
 }
 
 test('aidokuTarget validates scheme, host and method', () => {
@@ -362,6 +364,163 @@ test('redirects within the cap are followed and a longer chain is refused with 5
   }
 });
 
+test('hostnames resolving to private addresses are refused with 403 and never fetched', async () => {
+  const hits = [];
+  const upstream = createServer((req, res) => {
+    hits.push(req.url);
+    res.writeHead(200, { 'content-type': 'text/plain' });
+    res.end('secret');
+  });
+  const base = await listen(upstream);
+  const fetchImpl = publicFetch(TEST_ORIGIN, base);
+  try {
+    for (const address of ['127.0.0.1', '::ffff:10.0.0.1']) {
+      const proxy = createServer((req, res) =>
+        serveAidoku(req, res, { fetchImpl, lookup: async () => [{ address, family: address.includes('.') ? 4 : 6 }] }),
+      );
+      const origin = await listen(proxy);
+      try {
+        const response = await fetch(origin + route(TEST_ORIGIN + '/resolves-private'));
+        assert.equal(response.status, 403, address);
+        await response.text();
+      } finally {
+        await close(proxy);
+      }
+    }
+    assert.deepEqual(hits, []);
+  } finally {
+    await close(upstream);
+  }
+});
+
+test('a redirect to a hostname resolving private is refused with 403 and never fetched', async () => {
+  const hits = [];
+  const upstream = createServer((req, res) => {
+    hits.push(req.url);
+    if (req.url === '/jump-hostname') {
+      res.writeHead(302, { location: 'https://private-hop.test/secret' });
+      res.end();
+      return;
+    }
+    res.writeHead(200, { 'content-type': 'text/plain' });
+    res.end('should not be reached');
+  });
+  const base = await listen(upstream);
+  const publicForLocal = publicFetch(TEST_ORIGIN, base);
+  const requested = [];
+  const fetchImpl = async (url, init) => {
+    requested.push(String(url));
+    if (!String(url).startsWith(TEST_ORIGIN)) throw new Error('private hop was fetched');
+    return publicForLocal(url, init);
+  };
+  const lookup = async host =>
+    host === 'private-hop.test'
+      ? [{ address: '127.0.0.1', family: 4 }]
+      : [{ address: '93.184.216.34', family: 4 }];
+  const proxy = createServer((req, res) => serveAidoku(req, res, { fetchImpl, lookup }));
+  const origin = await listen(proxy);
+  try {
+    const response = await fetch(origin + route(TEST_ORIGIN + '/jump-hostname'));
+    assert.equal(response.status, 403);
+    await response.text();
+    assert.deepEqual(hits, ['/jump-hostname']);
+    assert.deepEqual(requested, [TEST_ORIGIN + '/jump-hostname']);
+  } finally {
+    await close(proxy);
+    await close(upstream);
+  }
+});
+
+test('a DNS lookup failure is reported as 502 without fetching', async () => {
+  let fetched = false;
+  const proxy = createServer((req, res) =>
+    serveAidoku(req, res, {
+      fetchImpl: async () => {
+        fetched = true;
+        throw new Error('should not fetch');
+      },
+      lookup: async () => {
+        const error = new Error('getaddrinfo ENOTFOUND nxdomain.test');
+        error.code = 'ENOTFOUND';
+        throw error;
+      },
+    }),
+  );
+  const origin = await listen(proxy);
+  try {
+    const response = await fetch(origin + route('https://nxdomain.test/x'));
+    assert.equal(response.status, 502);
+    await response.text();
+    assert.equal(fetched, false);
+  } finally {
+    await close(proxy);
+  }
+});
+
+test('public IP-literal targets skip DNS lookup', async () => {
+  const upstream = createServer((req, res) => {
+    res.writeHead(200, { 'content-type': 'text/plain' });
+    res.end('literal ok');
+  });
+  const base = await listen(upstream);
+  const proxy = createServer((req, res) =>
+    serveAidoku(req, res, {
+      fetchImpl: publicFetch(TEST_IP_ORIGIN, base),
+      lookup: async () => {
+        throw new Error('lookup should not run for an IP literal');
+      },
+    }),
+  );
+  const origin = await listen(proxy);
+  try {
+    const response = await fetch(origin + route(TEST_IP_ORIGIN + '/literal'));
+    assert.equal(response.status, 200);
+    assert.equal(await response.text(), 'literal ok');
+  } finally {
+    await close(proxy);
+    await close(upstream);
+  }
+});
+
+test('cookies are kept on same-origin redirects and stripped across origins', async () => {
+  const OTHER_ORIGIN = 'https://other.test';
+  const seen = [];
+  const upstream = createServer((req, res) => {
+    seen.push({ url: req.url, cookie: req.headers.cookie });
+    if (req.url === '/same-start') {
+      res.writeHead(302, { location: '/same-final' });
+      res.end();
+      return;
+    }
+    if (req.url === '/cross-start') {
+      res.writeHead(302, { location: OTHER_ORIGIN + '/cross-final' });
+      res.end();
+      return;
+    }
+    res.writeHead(200, { 'content-type': 'text/plain' });
+    res.end('ok');
+  });
+  const base = await listen(upstream);
+  const proxy = proxyServer(base, {}, [TEST_ORIGIN, OTHER_ORIGIN]);
+  const origin = await listen(proxy);
+  try {
+    const same = await fetch(origin + route(TEST_ORIGIN + '/same-start'), { headers: { cookie: 'session=abc' } });
+    assert.equal(same.status, 200);
+    await same.text();
+    const cross = await fetch(origin + route(TEST_ORIGIN + '/cross-start'), { headers: { cookie: 'session=abc' } });
+    assert.equal(cross.status, 200);
+    assert.equal(await cross.text(), 'ok');
+    assert.equal(decodeURIComponent(cross.headers.get('x-aidoku-final-url')), OTHER_ORIGIN + '/cross-final');
+    const sameFinal = seen.find(row => row.url === '/same-final');
+    const crossFinal = seen.find(row => row.url === '/cross-final');
+    assert.equal(sameFinal.cookie, 'session=abc');
+    assert.equal(crossFinal.cookie, undefined);
+  } finally {
+    await close(proxy);
+    await close(upstream);
+  }
+});
+
 test('a fetch error is reported as 502', async () => {
   // Reserve a port, close the listener, then ask the proxy to fetch it: connection refused.
   const reserve = createServer();
@@ -401,7 +560,7 @@ test('production proxy serves /api/aidoku behind the token guard and exposes the
         HOST: '127.0.0.1',
         HARDLYTRACKING_TOKEN: 'aidoku-test-token',
         HT_STATE_DIR: state,
-        AIDOKU_TEST_ORIGIN: TEST_ORIGIN,
+        AIDOKU_TEST_ORIGIN: TEST_IP_ORIGIN,
         AIDOKU_TEST_UPSTREAM: upstreamBase,
       },
       stdio: ['ignore', 'pipe', 'pipe'],
@@ -422,7 +581,7 @@ test('production proxy serves /api/aidoku behind the token guard and exposes the
       }),
     ]);
 
-    const target = TEST_ORIGIN + '/prod?x=1';
+    const target = TEST_IP_ORIGIN + '/prod?x=1';
     const unauthorised = await fetch(proxyBase + route(target));
     assert.equal(unauthorised.status, 401);
 

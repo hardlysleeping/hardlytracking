@@ -8,17 +8,18 @@
  * the spawned production server's global fetch.
  */
 export function publicFetch(testOrigin, upstream, realFetch = globalThis.fetch) {
+  const origins = Array.isArray(testOrigin) ? testOrigin : [testOrigin];
   return async (input, init) => {
     const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
     const parsed = new URL(url);
-    if (parsed.origin !== testOrigin) return realFetch(input, init);
+    if (!origins.includes(parsed.origin)) return realFetch(input, init);
     const response = await realFetch(upstream + parsed.pathname + parsed.search, init);
     const landed = new URL(response.url);
     return {
       status: response.status,
       headers: response.headers,
       body: response.body,
-      url: testOrigin + landed.pathname + landed.search,
+      url: parsed.origin + landed.pathname + landed.search,
     };
   };
 }
