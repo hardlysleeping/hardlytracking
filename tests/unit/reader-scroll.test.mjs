@@ -12,6 +12,13 @@ import { readFileSync } from "node:fs";
 
 import { currentPage, remember } from "../../src/lib/reader-scroll.ts";
 
+test("the final visible page wins at the end of a short chapter", () => {
+  const pages = [{ index: 0, distance: 250 }, { index: 1, distance: 320 }];
+  assert.equal(currentPage(pages, 1), 0);
+  assert.equal(currentPage(pages, 1, true), 1);
+  assert.equal(currentPage([], 1, true), 1);
+});
+
 const reader = readFileSync(new URL("../../src/views/Reader.svelte", import.meta.url), "utf8");
 
 test("boxes entering and leaving the viewport update the same set", () => {

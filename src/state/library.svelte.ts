@@ -15,10 +15,13 @@ import { downloadRunnerSource } from "../lib/hosts/runners/suwatte/install";
 import { downloadPaperbackSource } from "../lib/hosts/runners/paperback/install";
 import { isPinnedRepo } from "../lib/extensions/pinned-repo";
 import { downloadPortableSource } from "../lib/extensions/portable-install";
+import { downloadAidokuPackage } from "../lib/extensions/aidoku-install";
+import { requireAidokuTransport } from "../lib/extensions/worker/aidoku-runtime";
 import { listDeviceExtensions, readDeviceExtensionApk } from "../lib/extensions/device";
 import {
   downloadsWriter,
   importDownloads,
+  linkedMihonPages,
   pickDownloadsFolder,
   savedDownloadsFolder,
   scanDownloadsFolder,
@@ -33,6 +36,7 @@ import type { RepoRow, SourceMappingRow, ViewStateRow } from "../lib/db/store";
 import { BACKGROUND_GRACE_MS, viewStateKey } from "../lib/history";
 import { nextUnread, seriesOfPosition } from "../lib/library/continue";
 import { settings } from "./settings.svelte";
+import { levelOfWarning, levelRefusal } from "../lib/content/levels";
 import { incognito } from "./incognito.svelte";
 import { sourceMarks } from "./source-marks.svelte";
 import { shouldKeepTitle } from "../lib/offline/policy";
@@ -693,6 +697,31 @@ class LibraryState {
     return installed;
   }
 
+  /**
+   * Install one Aidoku source: fetch its `.aix`, and let the profile validate and persist the wasm.
+   *
+   * The profile boots the worker before it writes the row, so a package that cannot start leaves a
+   * working install alone. The row keeps the wasm and metadata so a later launch needs no network.
+   */
+  async installAidokuEntry(entry: ExtensionEntry, repoUrl: string): Promise<InstalledExtension> {
+    if (this.profile === null) throw new Error(this.notOpenMessage);
+    requireAidokuTransport();
+    const profile = this.profile;
+    const aix = await downloadAidokuPackage(entry);
+    if (this.profile !== profile) throw new Error("The library changed before the extension could be installed.");
+    const installed = await profile.installAidoku({
+      aix,
+      name: entry.name,
+      ...(entry.iconUrl === undefined ? {} : { iconUrl: entry.iconUrl }),
+      ...(repoUrl === "" ? {} : { repoUrl }),
+      versionName: entry.version,
+      versionCode: entry.versionCode,
+    });
+    this.extensions = await profile.listExtensions();
+    await this.loadSources();
+    return installed;
+  }
+
   /** The entries of a repository, read once and kept for the session. */
   async repoEntries(url: string): Promise<ExtensionEntry[]> {
     const cached = this.indexes.get(url);
@@ -709,14 +738,17 @@ class LibraryState {
    */
   async installEntry(entry: ExtensionEntry, repoUrl: string): Promise<InstalledExtension> {
     if (this.profile === null) throw new Error(this.notOpenMessage);
+    // A list can be filtered by content level, but a package link or an update row arrives by
+    // name. The same rule refuses every install path here, before anything is downloaded.
+    const refusal = levelRefusal(settings.contentLevel, levelOfWarning(entry.contentWarning), settings.adultDeclared);
+    if (refusal !== null) throw new Error(`${entry.name} ${refusal}`);
     // A portable package has no APK to unpack: its bytes are one provider module, and the row says
     // so. Sending it down the APK path asked the runtime to install a `.js` as an Android package.
     if (entry.portable !== undefined) return this.installPortableEntry(entry.portable, repoUrl);
-    // An Aidoku `.aix`, a Suwatte `.stt` or a Paperback `index.js` has no host in this build. The
-    // screen hides the button, and this refuses the call too: one guard, in one place, so a deep
-    // link or a restored row cannot install a package that can never run.
-    // A Suwatte or Paperback runner is JavaScript in the worker this app already runs: its own
-    // install path, because the two bundle formats are loaded by different hosts.
+    // Each remaining ecosystem has its own host: an Aidoku `.aix` runs in its wasm Worker, and a
+    // Suwatte or Paperback runner is JavaScript in the worker this app already runs. None of them
+    // goes through the Dalvik host or an APK download.
+    if (entry.ecosystem === "aidoku") return this.installAidokuEntry(entry, repoUrl);
     if (entry.ecosystem === "suwatte") return this.installSuwatteEntry(entry, repoUrl);
     if (entry.ecosystem === "paperback") return this.installPaperbackEntry(entry, repoUrl);
     const route = installRoute(entry);
@@ -798,22 +830,17 @@ class LibraryState {
     this.sourceNotes = notes;
   }
 
-  /**
-   * Index another app's download folder into this library — read in place, nothing copied.
-   *
-   * Asked once for the folder (a persisted read grant), then one scan. A folder already in the
-   * library is skipped by the importer rather than re-added, so running this twice is safe and is
-   * also how new downloads get picked up: the tree is the source, the rows are a view of it.
-   */
-  async importDownloadsFolder(): Promise<{ result: DownloadsImportResult; folder: string }> {
-    if (this.profile === null) throw new Error(this.notOpenMessage);
-    const playedFolder = await savedDownloadsFolder();
-    const folder = playedFolder ?? (await pickDownloadsFolder());
-    if (folder === null) throw new Error("no folder was chosen");
+  /** Scan the remembered folder, or open Android’s picker to choose a different one. */
+  async importDownloadsFolder(choose = false): Promise<{ result: DownloadsImportResult; folder: string } | null> {
+    const store = this.profile?.store;
+    if (store === undefined) throw new Error(this.notOpenMessage);
+    const saved = choose ? null : await savedDownloadsFolder();
+    const folder = saved ?? await pickDownloadsFolder();
+    if (folder === null) return null;
     const scan = await scanDownloadsFolder();
-    const result = await importDownloads(this.profile.store, scan);
-    if (result.series > 0) await this.refreshLibrary();
-    return { result, folder: folder.name };
+    const result = await importDownloads(store, scan);
+    if (result.series > 0 || result.chapters > 0) await this.refreshLibrary();
+    return { result, folder: scan.folder?.name ?? folder.name };
   }
 
   /**
@@ -1089,9 +1116,15 @@ class LibraryState {
   async pageList(chapterId: string): Promise<{ pages: Page[]; source: "source" | "stored" }> {
     if (this.profile === null) return { pages: [], source: "source" };
     const store = this.profile.store;
-    const provider = providerFor(this.profile.providers, chapterId);
     let failure: unknown = null;
     try {
+      const linked = await linkedMihonPages(store, chapterId);
+      if (linked !== null) return { pages: linked, source: "source" };
+    } catch (error) {
+      failure = error;
+    }
+    try {
+      const provider = providerFor(this.profile.providers, chapterId);
       const fetched = await provider.pages(chapterId);
       const pages = normalizePages(fetched);
       // A provider that answered with pages is the newest truth, and it is written down.
@@ -1100,7 +1133,7 @@ class LibraryState {
         return { pages, source: "source" };
       }
     } catch (error) {
-      failure = error;
+      failure ??= error;
     }
     const stored = usableStoredPages(await store.getPages(chapterId));
     if (stored.length > 0) return { pages: stored, source: "stored" };
@@ -1466,6 +1499,8 @@ class LibraryState {
   /** True when this chapter's position is ours to write. */
   ownsProgress(chapterId: string): boolean {
     if (this.profile === null) return false;
+    // Mihon extensions keep reading state on this device even when their runtime is unavailable.
+    if (chapterId.startsWith("dalvik:")) return true;
     return progressWriter(providerFor(this.profile.providers, chapterId)) === "device";
   }
 

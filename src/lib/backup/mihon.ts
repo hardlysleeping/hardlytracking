@@ -119,6 +119,8 @@ export interface MihonExtensionStore {
 
 export interface MihonBackup {
   mangas: MihonManga[];
+  /** Manga records missing a source id or URL, which cannot be restored into a library. */
+  skippedMangaEntries?: number;
   categories: MihonCategory[];
   sources: MihonSource[];
   stores: MihonExtensionStore[];
@@ -132,8 +134,12 @@ export function isGzipped(bytes: Uint8Array): boolean {
   return bytes.length >= 2 && bytes[0] === 0x1f && bytes[1] === 0x8b;
 }
 
-/** Gunzip with the platform's own decompressor; no dependency ships for this. */
+/** Older WKWebViews lack the compression streams supported by newer iOS releases. */
 export async function gunzip(bytes: Uint8Array): Promise<Uint8Array> {
+  if (typeof DecompressionStream === "undefined") {
+    const { gunzipSync } = await import("fflate");
+    return gunzipSync(bytes);
+  }
   const stream = new Blob([bytes as BlobPart]).stream().pipeThrough(new DecompressionStream("gzip"));
   return new Uint8Array(await new Response(stream).arrayBuffer());
 }
@@ -256,9 +262,8 @@ export async function readTachibk(bytes: Uint8Array): Promise<MihonBackup> {
     throw new ProtoError("this is a JSON backup, which Mihon does not read either; import it as JSON");
   }
   const top = readFields(raw);
-  const mangas = messages(top, 1)
-    .map(mangaOf)
-    .filter((m): m is MihonManga => m !== null);
+  const rawMangas = messages(top, 1).map(mangaOf);
+  const mangas = rawMangas.filter((m): m is MihonManga => m !== null);
   const categories: MihonCategory[] = messages(top, 2)
     .map((c) => ({
       id: big(c, 3) ?? "0",
@@ -276,7 +281,15 @@ export async function readTachibk(bytes: Uint8Array): Promise<MihonBackup> {
   const preferenceKeys = messages(top, 104)
     .map((p) => str(p, 1) ?? "")
     .filter((k) => k !== "");
-  return { mangas, categories, sources, stores, preferenceKeys, gzipped };
+  return {
+    mangas,
+    skippedMangaEntries: rawMangas.length - mangas.length,
+    categories,
+    sources,
+    stores,
+    preferenceKeys,
+    gzipped,
+  };
 }
 
 /**
@@ -335,7 +348,11 @@ export function toDocument(backup: MihonBackup, options: ImportOptions): SyncDoc
   const device = options.device;
   const doc = emptyDocument(device, at);
   /** The resume point per series, decided while walking the chapters and written after them. */
-  const resume = new Map<string, { chapterId: string; page: number; at: number }>();
+  const resume = new Map<string, { chapterId: string; page: number; at: number; hasHistory: boolean }>();
+
+  for (const source of backup.sources) {
+    if (source.name) doc.preferences.push({ key: `mihonSource:${source.sourceId}`, value: source.name, at, device });
+  }
 
   for (const category of backup.categories) {
     doc.categories.push({
@@ -352,6 +369,10 @@ export function toDocument(backup: MihonBackup, options: ImportOptions): SyncDoc
 
   for (const manga of backup.mangas) {
     const seriesId = seriesIdOf(manga);
+    const lastRead = new Map<string, number>();
+    for (const entry of manga.history) {
+      lastRead.set(entry.url, Math.max(entry.lastRead, lastRead.get(entry.url) ?? 0));
+    }
     const categoryIds = manga.categories.map((id) => `c:${id}`);
     doc.series.push({
       id: seriesId,
@@ -376,6 +397,9 @@ export function toDocument(backup: MihonBackup, options: ImportOptions): SyncDoc
 
     for (const chapter of manga.chapters) {
       const chapterId = chapterIdOf(manga, chapter.url);
+      if (chapter.scanlator) {
+        doc.preferences.push({ key: `mihonScanlator:${chapterId}`, value: chapter.scanlator, at, device });
+      }
       doc.chapters.push({
         id: chapterId,
         seriesId,
@@ -395,10 +419,12 @@ export function toDocument(backup: MihonBackup, options: ImportOptions): SyncDoc
         // Continue Reading reads `positions`, one row per series, so the resume point has to be a
         // position as well as a progress row — a progress row alone leaves the strip empty. The
         // newest chapter with a resume point wins, because that is where the reader actually was.
-        const stamp = chapter.dateFetch > 0 ? chapter.dateFetch : at;
+        const readAt = lastRead.get(chapter.url) ?? 0;
+        const hasHistory = readAt > 0;
+        const stamp = readAt || chapter.dateFetch || at;
         const best = resume.get(seriesId);
-        if (best === undefined || stamp >= best.at) {
-          resume.set(seriesId, { chapterId, page: chapter.lastPageRead, at: stamp });
+        if (best === undefined || (!best.hasHistory && hasHistory) || (best.hasHistory === hasHistory && stamp >= best.at)) {
+          resume.set(seriesId, { chapterId, page: chapter.lastPageRead, at: stamp, hasHistory });
         }
       }
     }
@@ -446,6 +472,10 @@ export { group };
 
 /** Gzip with the platform's own compressor. */
 export async function gzip(bytes: Uint8Array): Promise<Uint8Array> {
+  if (typeof CompressionStream === "undefined") {
+    const { gzipSync } = await import("fflate");
+    return gzipSync(bytes);
+  }
   const stream = new Blob([bytes as BlobPart]).stream().pipeThrough(new CompressionStream("gzip"));
   return new Uint8Array(await new Response(stream).arrayBuffer());
 }

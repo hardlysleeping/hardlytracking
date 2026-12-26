@@ -58,7 +58,7 @@ jobs:
           node -e "
             const config = require('./ios/App/App/capacitor.config.json');
             const list = config.packageClassList || [];
-            const missing = ['MihonRuntimePlugin', 'SecretStorePlugin'].filter((name) => !list.includes(name));
+            const missing = ['MihonRuntimePlugin', 'SecretStorePlugin', 'WebviewLoginPlugin'].filter((name) => !list.includes(name));
             if (missing.length > 0) {
               console.error(missing.join(', ') + ' missing from packageClassList:', list.join(', '));
               process.exit(1);

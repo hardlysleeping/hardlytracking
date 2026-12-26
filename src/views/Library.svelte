@@ -138,6 +138,7 @@
    */
   let canImportDownloads = $state(false);
   let downloadsNote = $state<string | null>(null);
+  let readingDownloads = $state(false);
   $effect(() => {
     void canReadDownloadsFolder().then((can) => {
       canImportDownloads = can;
@@ -158,18 +159,28 @@
     }
   }
 
-  async function importDownloads(): Promise<void> {
+  async function importDownloads(choose = false): Promise<void> {
+    if (readingDownloads) return;
+    readingDownloads = true;
     downloadsNote = "Reading the download folder…";
     try {
-      const { result, folder } = await library.importDownloadsFolder();
+      const outcome = await library.importDownloadsFolder(choose);
+      if (outcome === null) {
+        downloadsNote = null;
+        return;
+      }
+      const { result, folder } = outcome;
       const parts: string[] = [];
-      if (result.series > 0) parts.push(`${result.series} titles, ${result.chapters} chapters from ${folder}`);
+      if (result.chapters > 0) parts.push(`${result.chapters} chapters linked from ${folder}`);
+      if (result.series > 0) parts.push(`${result.series} titles added`);
       if (result.skipped.length > 0) parts.push(`${result.skipped.length} already here`);
       if (result.errors.length > 0) parts.push(result.errors.join("; "));
       downloadsNote = parts.length === 0 ? `Nothing to import in ${folder}` : parts.join(" · ");
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       downloadsNote = /no folder|cancel/i.test(message) ? null : message;
+    } finally {
+      readingDownloads = false;
     }
   }
 
@@ -1331,6 +1342,7 @@
   onaddfiles={() => adders?.pickFiles()}
   onaddfolder={() => adders?.pickFolder()}
   onimportdownloads={canImportDownloads ? () => void importDownloads() : null}
+  onchoosedownloads={canImportDownloads ? () => void importDownloads(true) : null}
   onexporttomihon={canImportDownloads ? () => void exportToMihon() : null}
   ondrive={() => (driveOpen = true)}
   {stats}

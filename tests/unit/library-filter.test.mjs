@@ -6,6 +6,7 @@ import {
   countActive,
   isEmptyFilter,
   matchesFilter,
+  maxChaptersOf,
   withoutChip,
 } from "../../src/lib/library/filter.ts";
 import { emptyFacts } from "../../src/lib/library/query.ts";
@@ -64,6 +65,40 @@ test("one download box at a time keeps the rows that answer it", () => {
   assert.deepEqual([series("Alpha"), series("Beta")].filter((row) => matchesFilter(none, facts(), row)).map((row) => row.id), ["Beta"]);
 });
 
+test("a length cap keeps only known chapter counts at or under the number", () => {
+  const base = facts();
+  base.total.set("Zero", 0);
+  const rows = [series("Alpha"), series("Beta"), series("Gamma"), series("Zero")];
+  const upToThree = { ...EMPTY_FILTER, maxChapters: 3 };
+  assert.deepEqual(rows.filter((row) => matchesFilter(upToThree, base, row)).map((row) => row.id), ["Beta"]);
+  assert.deepEqual(rows.filter((row) => matchesFilter({ ...EMPTY_FILTER, maxChapters: 4 }, base, row)).map((row) => row.id), ["Alpha", "Beta"]);
+  // Unknown (no list) and zero-length look the same in the store, and neither is a short read.
+  assert.deepEqual(rows.filter((row) => matchesFilter({ ...EMPTY_FILTER, maxChapters: 12 }, base, row)).map((row) => row.id), ["Alpha", "Beta"]);
+  assert.equal(countActive(upToThree), 1);
+  assert.deepEqual(activeChips(upToThree), [{ key: "maxChapters", label: "Up to 3 chapters" }]);
+  assert.equal(isEmptyFilter(upToThree), false);
+});
+
+test("length cap chips say chapter for one and clear without touching other filters", () => {
+  assert.deepEqual(activeChips({ ...EMPTY_FILTER, maxChapters: 1 }), [{ key: "maxChapters", label: "Up to 1 chapter" }]);
+  const filter = { ...EMPTY_FILTER, maxChapters: 12, unread: "unread", downloaded: true };
+  assert.equal(countActive(filter), 3);
+  const next = withoutChip(filter, "maxChapters");
+  assert.equal(next.maxChapters, null);
+  assert.equal(next.unread, "unread");
+  assert.equal(next.downloaded, true);
+  assert.equal(countActive(next), 2);
+});
+
+test("length cap rejects malformed numbers, and a saved filter without the field means no limit", () => {
+  for (const value of [undefined, null, 0, -1, NaN, Infinity, "12"]) assert.equal(maxChaptersOf(value), null);
+  assert.equal(maxChaptersOf(12.9), 12);
+  const legacy = { unread: "any", downloaded: false, notDownloaded: false, statuses: [], sources: [], tracked: "any" };
+  assert.equal(isEmptyFilter(legacy), true);
+  assert.equal(matchesFilter(legacy, facts(), series("Alpha")), true);
+  assert.deepEqual(activeChips(legacy), []);
+});
+
 test("status and source are conjunctions over what the rows actually say", () => {
   const rows = [series("Alpha"), series("Beta")];
   const ongoing = { ...EMPTY_FILTER, statuses: ["Ongoing"] };
@@ -91,8 +126,9 @@ test("every chip round-trips: removing it changes the filter, and only that fiel
     statuses: ["Ongoing"],
     sources: ["mihon"],
     tracked: "tracked",
+    maxChapters: 12,
   };
-  assert.equal(countActive(full), 5);
+  assert.equal(countActive(full), 6);
   for (const chip of activeChips(full)) {
     const next = withoutChip(full, chip.key);
     assert.ok(countActive(next) < countActive(full), `${chip.key} should disappear`);

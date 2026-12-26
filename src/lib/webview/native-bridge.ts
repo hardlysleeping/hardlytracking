@@ -49,12 +49,21 @@ export function nativePlatform(): string {
  * `null` is the honest answer for a browser tab and for a shell that registered no such plugin:
  * both mean the caller should fall back, not wait.
  */
-export function nativePlugin<T>(name: string): T | null {
+export function nativePlugin<T extends object>(name: string): T | null {
   const capacitor = (globalThis as Record<string, unknown>)["Capacitor"] as CapacitorBridge | undefined;
   if (capacitor === undefined) return null;
-  if (typeof capacitor.registerPlugin === "function") {
-    return (capacitor.registerPlugin(name) as T | null) ?? null;
+  const plugin = typeof capacitor.registerPlugin === "function"
+    ? capacitor.registerPlugin(name)
+    : capacitor.Plugins?.[name];
+  if (typeof plugin !== "object" || plugin === null) return null;
+  if (!("then" in plugin) && typeof Reflect.get(plugin, "then") === "function") {
+    // Capacitor generates wrappers for unknown properties. Promise resolution must not call a
+    // synthetic native method named "then" when async code returns a plugin.
+    return new Proxy(plugin as T, {
+      get(target, property, receiver) {
+        return property === "then" ? undefined : Reflect.get(target, property, receiver);
+      },
+    });
   }
-  const known = capacitor.Plugins?.[name];
-  return (known as T | undefined) ?? null;
+  return plugin as T;
 }

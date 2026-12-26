@@ -1,9 +1,8 @@
 # HardlyTracking — App Store release checklist
 
-The target is the smallest change set that satisfies the current 4.7 plug-in rules, not a
-permission framework. Paperback (16+, "Unrestricted Web Access", TypeScript extension API, on the
-store today) is the precedent for the architecture; what it does not prove is OpenJDK executing
-Mihon APK bytecode rather than JavaScript — see **Risk** at the bottom.
+This checklist tracks engineering evidence. It cannot establish App Review approval.
+See [Apple’s review guidelines](https://developer.apple.com/app-store/review/guidelines/)
+and the outstanding runtime and moderation checks below.
 
 **Not building** (dropped deliberately, do not re-add without a review reason): a `softwareGrants`
 or `softwareBlocks` table, per-cookie permission prompts, an APK `.so` scanner, a capability-policy
@@ -15,10 +14,10 @@ reading-history consent prompt.
 | # | Item | State today |
 |---|---|---|
 | 1 | Repo add needs a confirmation step | **Done** — `?repo=…` and the URL field both open a confirmation panel (name, host, ecosystem, package count, the third-party line) and the repo store is written only by Add Repository (`src/lib/extensions/proposal.ts`, `tests/unit/repo-confirm.test.mjs`) |
-| 2 | Restricted / Mature / Adult content levels | **Partly** — ratings are parsed (`contentWarningOf`: SAFE/MIXED/NSFW/UNKNOWN) and shown, but no setting, no filtering, no age step |
-| 3 | Per-source cookie consent | **Not done** — login is user-initiated and the jar is per-domain, but nothing is asked or remembered |
+| 2 | Restricted / Mature / Adult content levels | **Done in the tree** — `contentLevel` + `adultDeclared` in `src/state/settings.svelte.ts`, filtering in Extensions/Browse/Search, the age step in Settings, and `installEntry` refuses a hidden package even from a direct detail link (`src/lib/content/levels.ts`, `tests/unit/content-levels.test.mjs`) |
+| 3 | Per-source cookie consent | **Device verification pending** — the prompt in `Source.svelte`, the grant map in `src/lib/webview/consent.ts`, the gate in `src/api/mihon-bridge.ts`, and revoke on uninstall/disable (`tests/unit/webview-consent.test.mjs`, `tests/unit/mihon-bridge-consent.test.mjs`) |
 | 4 | Software detail route + universal link | **Done in the tree** — `#/software/<pkg>` and `#/software/<repo>/<pkg>`, canonical `https://hardlytracking.app/source?repo=…&id=…`, the entitlement and the association file. See §4. The device half (a tap on the link opening the app) needs the iPhone and the host that serves `hardlytracking.app` |
-| 5 | Report Source | **Not done** |
+| 5 | Report Source | **Done in the tree** — prefilled report with package, repository, version and reason from the extension row; copied to the clipboard while no report address is configured (`src/lib/report/source.ts`, `tests/unit/report-source.test.mjs`) |
 | 6 | Runtime boundary | **Done** — recorded in `docs/runtime-boundary.md`; the test `tests/unit/runtime-boundary.test.mjs` ("a downloaded extension reaches no native API") passes |
 | 7 | iOS networking | **Done in the tree** — `NSAllowsArbitraryLoads` is gone; `NSAllowsLocalNetworking` plus loopback and private-range `NSExceptionDomains`, pinned by `tests/unit/ios-ats.test.mjs`. The device half needs the iPhone |
 | 8 | iOS project hygiene | **Done in the tree** — `UIBackgroundModes` and `armv7` gone, `IPHONEOS_DEPLOYMENT_TARGET = 15.0` everywhere, `PrivacyInfo.xcprivacy` in the app target, all pinned by `tests/unit/ios-hygiene.test.mjs`; the archive and the device half need his hand (§8) |
@@ -44,22 +43,24 @@ Available with 1 443 extensions.
 
 ## 2. Content levels — blocker
 
-- [ ] `settings.svelte.ts`: `contentLevel: "restricted" | "mature" | "adult"`, default `restricted`
-- [ ] Map the parsed rating onto the level: `SAFE`→restricted, `MIXED`→mature, `NSFW`→adult, `UNKNOWN`→restricted until declared
-- [ ] Filter repo entries, installed extensions, Browse sources, and global search by the level
-- [ ] Adult requires one declaration: "Enable adult sources? [Cancel] [I am 18 or older]" — remembered, revocable in Settings
-- [ ] Keep the visible `18+` / `Mature` label on rows and source chips
+- [x] `settings.svelte.ts`: `contentLevel: "restricted" | "mature" | "adult"` (the tree's default is `mature`), `adultDeclared`
+- [x] Map the parsed rating onto the level: `SAFE`→restricted, `MIXED`/`UNKNOWN`→mature, `NSFW`→adult
+- [x] Filter repo entries, installed extensions, Browse sources, and global search by the level
+- [x] Adult requires one declaration: "Enable adult sources? [Cancel] [I am 18 or older]" — remembered, revocable in Settings
+- [x] Keep the visible `18+` / `Mature` label on rows and source chips
+- [x] Refuse a hidden package from a direct detail link and from `installEntry` (`levelRefusal`, `Software.svelte`)
 
 *Done when:* with the default setting an adult package is not listed and cannot be installed, even
-from a direct detail link; enabling adult is the only way in.
+from a direct detail link; enabling adult is the only way in. The filtering, declaration and direct-link
+guard are in `src/lib/content/levels.ts` and pinned by `tests/unit/content-levels.test.mjs`.
 
 ## 3. One consent per source and domain — blocker
 
-- [ ] Before the first cookie hand-off for a source, ask once: "Allow <source> to use your login for <domain>?" — **Cancel** / **Allow**
-- [ ] Remember the grant by `sourceId + domain` (one small pref map; not a grants database)
-- [ ] Never ask again for an approved pair; never prompt merely because a cookie is used
-- [ ] Cookies stay per source/domain in the existing jar (`src/lib/webview/store.ts`); one source's cookies never ride another source's call
-- [ ] Drop the grant when the source is uninstalled or disabled
+- [x] Before the first cookie hand-off for a source, ask once: "Allow <source> to use your login for <domain>?" — **Cancel** / **Allow**
+- [x] Remember the grant by `sourceId + domain` (one small pref map; not a grants database)
+- [x] Never ask again for an approved pair; never prompt merely because a cookie is used
+- [x] Cookies stay per source/domain in the existing jar (`src/lib/webview/store.ts`); one source's cookies never ride another source's call
+- [x] Drop the grant when the source is uninstalled or disabled
 
 *Done when:* a fresh source's first login asks; the second login does not; uninstalling clears it.
 
@@ -127,10 +128,10 @@ installed, after `hardlytracking.app` serves the association file and the Team I
 
 ## 5. Report Source — blocker (light)
 
-- [ ] "Report Source" in the extension/source overflow menu
-- [ ] Opens `https://hardlytracking.app/report?repo=…&id=…&version=…&reason=…` (or a contact form) with the repo URL, package/source id, version, reason, optional note
-- [ ] Send nothing else: no library, history, cookies, or account data
-- [ ] Immediate removal stays where it already is: Disable / Uninstall
+- [x] "Report Source" in the extension/source overflow menu
+- [x] Opens a prefilled report with the repo URL, package/source id, version, reason, optional note (copied to the clipboard while `REPORT_ADDRESS` has no value)
+- [x] Send nothing else: no library, history, cookies, or account data
+- [x] Immediate removal stays where it already is: Disable / Uninstall
 
 *Done when:* the menu item opens a prefilled report and the payload is exactly those fields.
 
@@ -321,16 +322,27 @@ Order: **repo confirmation → content levels → cookie consent → detail rout
 
 ## Risk
 
-Apple allows plug-ins under 4.7 and is currently distributing Paperback, whose public description
-advertises downloadable scripting. The part with no direct precedent is **embedded OpenJDK executing
-Mihon APK bytecode**. No code change removes that uncertainty; the architecture above is the closest
-fit to the rules, and the honest answer at review time is the `/dalvik` boundary documented in item 6.
+Guideline 2.5.2 limits downloaded code that changes functionality. Guideline 4.7 allows
+plug-ins under conditions. Another reader’s listing does not establish approval for an
+embedded JVM running downloaded DEX code. Disclose the conversion, process privileges,
+source index and sign-in flow to Review. The protocol tests do not prove APK isolation.
+
+- Verify report delivery and response handling, filtering, appropriate blocking and privacy
+  controls under 4.7.1. Verify authorization to use and download any review content.
+- Under 4.7.2, check whether software can reach native technology requiring Apple’s prior
+  permission. Under 4.7.3, demonstrate explicit consent for each data or permission handoff.
+  Assess the persistent grant and revocation behavior with App Review.
+- Verify the complete software index, metadata and universal links under 4.7.4, plus age
+  identification and restrictions under 4.7.5.
+- On the actual build check for `sourceSessions: 1`, then test sign-in, cancellation,
+  two sources on the same host, disable/re-enable, restart and expired cookies. Verify
+  live MangaDex verification and a Weeb Central page image on iPhone. Older runtimes
+  do not offer the new phone login.
 
 ## The disclosure this app publishes
 
-4.7.2 asks that an app making third-party software available be clear that the software is not
-the app. Paperback's wording is the model, and HardlyTracking now carries the same statement in two
-places that cannot drift apart:
+The disclosure explains who maintains third-party sources. The app operator retains
+responsibility for software offered in the app.
 
 - `README.md` → **Third-party sources**: not developed or maintained by the HardlyTracking
   developers, no information provided about them, support goes to the publisher, and extension

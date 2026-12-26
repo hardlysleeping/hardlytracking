@@ -69,6 +69,10 @@ export default defineConfig({
         target: LOCAL_PROXY,
         changeOrigin: true,
       },
+      "/api/aidoku": {
+        target: LOCAL_PROXY,
+        changeOrigin: true,
+      },
     },
   },
 });

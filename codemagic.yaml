@@ -23,7 +23,7 @@ workflows:
       - name: Verify native plugin registration and install pods
         script: |
           set -euo pipefail
-          node -e "const c=require('./ios/App/App/capacitor.config.json'); if (!(c.packageClassList||[]).includes('MihonRuntimePlugin')) { console.error('MihonRuntimePlugin missing from packageClassList'); process.exit(1); } console.log('MihonRuntimePlugin registered');"
+          node -e "const c=require('./ios/App/App/capacitor.config.json'); const missing=['MihonRuntimePlugin','SecretStorePlugin','WebviewLoginPlugin'].filter(name => !(c.packageClassList||[]).includes(name)); if (missing.length) { console.error('Missing iOS plugins:', missing.join(', ')); process.exit(1); } console.log('registered plugins:', (c.packageClassList||[]).join(', '));"
           cd ios/App
           pod install --repo-update
       - name: Verify Xcode and iOS SDK

@@ -19,7 +19,7 @@
 import type { Series } from "../../api/source";
 import { type Category, type ViewOptions } from "../categories";
 import { applyMarks, contextOf, type SourceMark } from "../marks";
-import { matchesFilter, mergeFilter, type LibraryFilter, type QueryFacts } from "./filter";
+import { EMPTY_FILTER, matchesFilter, mergeFilter, type LibraryFilter, type QueryFacts } from "./filter";
 import { EMPTY_SEARCH, matchesSearch, parseSearch, searchScore, type SearchState } from "./search";
 import { DEFAULT_SORT, sortSeries, type SortSpec } from "./sort";
 
@@ -47,7 +47,7 @@ export interface QueryState {
 
 /** A query with nothing narrowing it — the shape a view starts from. */
 export function emptyQuery(collection: string | null = null): QueryState {
-  return { collection, filter: { unread: "any", downloaded: false, notDownloaded: false, statuses: [], sources: [], tracked: "any" }, search: EMPTY_SEARCH, sort: DEFAULT_SORT };
+  return { collection, filter: { ...EMPTY_FILTER }, search: EMPTY_SEARCH, sort: DEFAULT_SORT };
 }
 
 /** Facts for a library with nothing in it, so a view can render before the recount lands. */

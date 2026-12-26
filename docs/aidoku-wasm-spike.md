@@ -7,6 +7,12 @@ measurement decides whether the Aidoku host is built at all.
 problem. The blocker is that the ABI is synchronous — `net.send` and every `html` call must answer
 inside the same turn of the wasm stack — and a webview's main thread cannot do that.**
 
+> **B2 outcome (2026-12-25):** the blocker was resolved by moving the wasm into a dedicated Worker
+> that answers `net.send` with synchronous XHR through a guarded same-origin `/api/aidoku` and
+> answers the `html` imports with `linkedom`. Search now returns rows on the real v3 package; see
+> [B2 outcome](#b2-outcome-2026-12-25) below for implemented scope, measured proof, and what remains
+> explicitly unproven. The 2026-12-03 findings are kept as history.
+
 Reproduce: `node scripts/aidoku-spike.mjs <source.aix> "<query>"` (needs `curl` on the host; the
 harness shells out because there is no synchronous fetch in JS).
 
@@ -97,3 +103,80 @@ increment, and it is the thing that decides between "Aidoku sources run here" an
    only, which the board must then say out loud.
 3. Keep `src/lib/hosts/wasm/abi.ts`: header decoding and ABI drift detection are correct and tested
    regardless of which host wins.
+
+## B2 outcome (2026-12-25)
+
+The B2 go-ahead conditions from the spike were met and the host was built. This section records
+what shipped, what was measured without live network, and what is still not proven.
+
+### Implemented scope
+
+- **Measured v3 ABI** (`src/lib/hosts/wasm/abi.ts`): exactly the 33 imports a real v3 package
+  uses — `html` 15, `std` 5, `env` 3, `net` 9, `defaults` 1 — with `missingImports()` refusing any
+  other import as `module:name`. Corrected result-buffer decoding is preserved (total length
+  includes the 8-byte header; a source error message buffer starts with `-1` and message text at
+  `ptr + 12`). Postcard decoding lives in `src/lib/hosts/wasm/postcard.ts`; trailing bytes after
+  `hasNext` are rejected by name.
+- **`.aix` package parsing and validation** (`src/lib/hosts/wasm/aidoku-package.ts`,
+  `src/lib/extensions/aidoku-install.ts`): unzips `Payload/main.wasm`, `Payload/source.json`, and
+  optional `Payload/filters.json`; missing/invalid parts reject as `not an Aidoku package: <reason>`
+  before a row is written. Validation compiles the wasm and checks imports and required exports
+  (`start`, `get_search_manga_list`, `memory`).
+- **Dedicated Worker per package** (`src/lib/extensions/worker/aidoku-worker.ts`,
+  `aidoku-core.ts`, `aidoku-imports.ts`, `aidoku-runtime.ts`, `aidoku-protocol.ts`): the source wasm
+  never runs on the UI thread. `linkedom` supplies the DOM and selector operations. `net.send`
+  issues synchronous XHR to the token-guarded same-origin `/api/aidoku` proxy, which allows only
+  GET/POST to public http(s) targets, caps request/response sizes, follows validated redirect hops,
+  and refuses private hosts including IPv4-mapped IPv6. Host calls are serialized one at a time with
+  a 30-second deadline; timeout or `close()` terminates the Worker and rejects pending calls.
+- **Search-only `aidoku` provider** (`src/lib/hosts/wasm/aidoku-provider.ts`, `src/api/source.ts`):
+  `sources()` and `search()` are implemented; covers are mapped through the existing `/api/img`
+  proxy helper. Every other operation rejects by name (see below).
+- **Install, restore, and lifecycle** (`src/api/profile.ts`, `src/api/registry.ts`,
+  `src/lib/extensions/aidoku-install.ts`, `src/state/library.svelte.ts`,
+  `src/lib/extensions/neutral.ts`, `src/views/Extensions.svelte`): the `.aix` bytes and metadata are
+  validated, persisted on the installed-extension row, and restored into the registry at boot;
+  enable/disable/uninstall start or stop the Worker. Neutral routing maps `ecosystem: "aidoku"` to
+  the `aidoku-wasm` host (`label: "Aidoku"`, no `missing`), `installEntry` routes Aidoku before
+  `ensureExtensionHost()` or any APK download, and the Extensions row gets the normal Install button
+  without the APK-only "On PC" action.
+
+### Measured proof (no live network)
+
+Fixtures: `tests/fixtures/aidoku/ar.aasq-v3.aix` (116,464 B, `Payload/main.wasm` 247,120 B),
+`aasq-search.html` (148,598 B, the captured 200 response for `?s=naruto`), and
+`worker-result.json` (the original worker capture).
+
+- The real v3 wasm compiles against the 33-import table with zero missing imports and exports
+  `start`, `get_search_manga_list`, `free_result`, `memory`, and the remaining captured names.
+- `tests/unit/aidoku-install-flow.test.mjs` installs the real `.aix`, restores the stored row
+  through `createProviders`, and calls `provider.search("aidoku:ar.aasq", "naruto", 1)` on the real
+  wasm. A Worker stand-in drives `createAidokuCore`; its request stub returns the fixture HTML with
+  no network. The captured worker call made one GET to
+  `https://3asq.online/?s=naruto&post_type=wp-manga`, parsed 148,598 B in ~20.7 ms, and decoded a
+  443-byte postcard payload (451-byte buffer, capacity 516, trailing bytes 0).
+- The result is 3 entries with `hasNext: false`, matching `worker-result.json`'s keys and titles
+  (`Naruto – Digital Colored`, `Naruto Gaiden: Nanadaime Hokage to Akairo no Hanatsuzuki`,
+  `Naruto`), with every cover rewritten to a `/api/img?url=...` URL.
+- The install flow also proves `downloadAidokuPackage` → `profile.installAidoku` stores the wasm,
+  metadata, and source row, and that `installEntry` routes Aidoku before the Dalvik host/APK path.
+- `npm run build` emits a dedicated `dist/assets/aidoku-worker-*.js` chunk (425.87 kB in this build,
+  including `linkedom`), so the worker bootstrap is bundled separately from the main app chunk.
+
+### Explicitly unproven
+
+- Operations beyond search reject by name: `popular`, `latest`, `details`, `chapters`, `pages`,
+  `deep-links`, `settings`, `filters`, `readState`, and `setRead`. No UI path has been wired for
+  them and no source behaviour for them has been exercised.
+- The browser Worker bootstrap (`aidoku-worker.ts`), including synchronous XHR and `linkedom`
+  inside a real WebView, is not exercised in the Node suite; the core is tested with injected I/O
+  and a Worker stand-in. Device and browser sweeps were out of scope.
+- Live network fetching through `/api/aidoku` against a real website is not part of the test
+  proof; proxy tests use local servers and stubbed fetch fixtures. DNS rebinding TOCTOU remains
+  between the pre-fetch DNS lookup guard and the fetch's own resolution.
+- Only one Aidoku source (`ar.aasq` v3, Arabic, HTML scraping) is proven end to end. Other
+  sources' wasm patterns, languages, content ratings, and error paths are unmeasured.
+- Cover URLs are proven as proxied `/api/img?url=...` strings; the actual image fetch through
+  `/api/img` is covered by existing tests, not this fixture flow.
+- Build/bundle output for the browser Worker chunk is checked by the repository build command, not
+  by the Node fixtures.

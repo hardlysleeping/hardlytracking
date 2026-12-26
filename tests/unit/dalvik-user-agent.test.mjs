@@ -97,13 +97,14 @@ test("the runtime never inherits the browser's user-agent", async () => {
   try {
     const answer = await fetch(`${proxy.base}/api/dalvik/dalvik`, {
       method: "POST",
-      headers: { "content-type": "application/json", "user-agent": BROWSER_UA },
+      headers: { "content-type": "application/json", "user-agent": BROWSER_UA, cookie: "ambient=secret" },
       body: JSON.stringify({ method: "sourcesManga" }),
     });
     assert.equal(answer.status, 200);
     const call = runtime.seen.at(-1);
     assert.equal(call.url, "/dalvik");
     assert.equal(call.headers["user-agent"], undefined, "a forwarded browser UA makes the extension browse as Chrome");
+    assert.equal(call.headers.cookie, undefined, "proxy cookies stay on the proxy");
     assert.equal(call.headers.host, new URL(runtime.baseUrl).host, "the runtime is addressed by its own host, not the proxy's port");
   } finally {
     await proxy.stop();
@@ -149,6 +150,44 @@ test("the call body crosses the hop intact, and the app's own token does not", a
     // source, which is the bug this whole file exists for.
     assert.equal(call.body, payload);
     assert.equal(call.headers["x-hardlytracking-token"], undefined, "the LAN token is the app's secret, not the runtime's");
+  } finally {
+    await proxy.stop();
+    await runtime.close();
+  }
+});
+
+test("only the explicit session travels to both legacy and new runtimes", async () => {
+  const runtime = await recordingRuntime();
+  const proxy = await startProxy(runtime.baseUrl);
+  try {
+    const url = proxy.base + "/api/dalvik/dalvik";
+    const preflight = await fetch(url, { method: "OPTIONS" });
+    assert.match(preflight.headers.get("access-control-allow-headers"), /x-hardlytracking-session/);
+    await fetch(url, {
+      method: "POST", body: "{}",
+      headers: {
+        "x-hardlytracking-session": "1", cookie: "ambient=secret",
+        "x-hardlytracking-cookies": "login=yes", "x-hardlytracking-user-agent": APP_UA,
+      },
+    });
+    const { headers } = runtime.seen.at(-1);
+    assert.equal(headers.cookie, "login=yes");
+    assert.equal(headers["x-hardlytracking-cookies"], "login=yes");
+    assert.equal(headers["x-hardlytracking-user-agent"], APP_UA);
+    assert.equal(headers["x-hardlytracking-session"], "1");
+  } finally {
+    await proxy.stop();
+    await runtime.close();
+  }
+});
+
+test("the app proxy does not forward runtime administration requests", async () => {
+  const runtime = await recordingRuntime();
+  const proxy = await startProxy(runtime.baseUrl);
+  try {
+    const response = await fetch(proxy.base + "/api/dalvik/stop", { method: "POST" });
+    assert.equal(response.status, 404);
+    assert.equal(runtime.seen.length, 0);
   } finally {
     await proxy.stop();
     await runtime.close();

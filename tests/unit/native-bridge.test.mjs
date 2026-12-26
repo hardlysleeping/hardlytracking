@@ -67,6 +67,22 @@ test("a bridge that only exposes registerPlugin is read the same way", async () 
   assert.deepEqual(asked, ["MihonRuntime"], "the plugin is asked for by the name the shell registered");
 });
 
+test("a Capacitor proxy can cross an async loader without calling a native then method", async () => {
+  let checkedStatus = false;
+  const plugin = new Proxy(serving(8747), {
+    get(target, property, receiver) {
+      if (property === "then") return () => assert.fail("Capacitor has no native then method");
+      if (property === "status") checkedStatus = true;
+      return Reflect.get(target, property, receiver);
+    },
+  });
+  const base = await withBridge({ isNativePlatform: () => true, registerPlugin: () => plugin }, () =>
+    startNativeRuntime(NATIVE_RUNTIME_PORT, undefined, { status: 50, start: 50, load: 50 }),
+  );
+  assert.equal(base, "http://127.0.0.1:8747");
+  assert.equal(checkedStatus, true);
+});
+
 test("no bridge means no native runtime, and no waiting for one", async () => {
   const base = await withBridge(undefined, () => startNativeRuntime(NATIVE_RUNTIME_PORT, undefined, { status: 50, start: 50 }));
   assert.equal(base, null);
@@ -111,4 +127,23 @@ test("a Capacitor plugin proxy is not resolved as a thenable", async () => {
     () => startNativeRuntime(NATIVE_RUNTIME_PORT),
   );
   assert.equal(base, "http://127.0.0.1:8747");
+});
+
+test("the phone login asks only for the approved host, including on a redirect", async () => {
+  const { webviewDriver, loginInWebview } = await import("../../src/lib/webview/index.ts");
+  const plugin = { async open(request) {
+    assert.equal(request.sourceHost, "reader.test");
+    return {
+      cookies: ["ok=yes; Domain=reader.test", "no=foreign; Domain=login.test"],
+      url: "https://login.test/",
+      userAgent: "Test WebView",
+    };
+  }};
+  const result = await withBridge(
+    { Plugins: { WebviewLogin: plugin } },
+    () => loginInWebview({ url: "https://reader.test/login", hosts: ["reader.test"] }, webviewDriver("capacitor")),
+  );
+  assert.equal(result.status, "ok");
+  assert.deepEqual(result.cookies.map(c => c.name), ["ok"]);
+  assert.equal(result.userAgent, "Test WebView");
 });

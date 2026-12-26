@@ -10,7 +10,7 @@
    * that left the grid narrowed would be a lie.
    */
   import Sheet from "./Sheet.svelte";
-  import { EMPTY_FILTER, type LibraryFilter } from "../lib/library/filter";
+  import { EMPTY_FILTER, maxChaptersOf, type LibraryFilter } from "../lib/library/filter";
 
   interface Props {
     open: boolean;
@@ -28,7 +28,14 @@
 
   // Opening copies the applied filter in; the sheet never edits the live one.
   $effect(() => {
-    if (open) draft = { ...filter, statuses: [...filter.statuses], sources: [...filter.sources] };
+    if (open) {
+      draft = {
+        ...filter,
+        statuses: [...filter.statuses],
+        sources: [...filter.sources],
+        maxChapters: maxChaptersOf(filter.maxChapters),
+      };
+    }
   });
 
   function toggle(list: string[], value: string): string[] {
@@ -84,6 +91,30 @@
         onchange={(event) => (draft = { ...draft, notDownloaded: event.currentTarget.checked })}
       />
     </label>
+  </div>
+
+  <div class="group">
+    <h3>Length</h3>
+    <label class="row">
+      <span>Up to</span>
+      <span class="cap">
+        <input
+          type="number"
+          min="1"
+          step="1"
+          inputmode="numeric"
+          placeholder="Any"
+          aria-label="Maximum chapters"
+          value={draft.maxChapters ?? ""}
+          oninput={(event) => {
+            const value = event.currentTarget.value;
+            draft = { ...draft, maxChapters: value === "" ? null : maxChaptersOf(Number(value)) };
+          }}
+        />
+        <span>chapters</span>
+      </span>
+    </label>
+    <p class="hint">Titles with no chapter list yet are left out.</p>
   </div>
 
   <div class="group" role="radiogroup" aria-label="Tracking">
@@ -165,9 +196,41 @@
     min-height: 36px;
   }
 
-  input {
+  .row input[type="checkbox"],
+  .row input[type="radio"] {
     width: 20px;
     height: 20px;
     accent-color: var(--accent);
+  }
+
+  .cap {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--s2);
+    color: var(--text-2);
+    font-size: var(--t-sm);
+  }
+
+  .cap input {
+    width: 5.5rem;
+    min-height: 36px;
+    padding: 6px var(--s2);
+    border: 1px solid var(--line);
+    border-radius: var(--r2);
+    background: var(--surface);
+    color: var(--text-1);
+    font: inherit;
+    text-align: right;
+  }
+
+  .cap input:focus {
+    outline: none;
+    border-color: var(--line-strong);
+  }
+
+  .hint {
+    margin: 0;
+    color: var(--text-3);
+    font-size: var(--t-sm);
   }
 </style>

@@ -146,6 +146,7 @@ test("a downloaded extension reaches no native API", async () => {
       "source-base-url",
       "x-mangayomi-webview-port",
       "x-hardlytracking-token",
+      "x-hardlytracking-session",
     ]);
     for (const request of runtime.seen) {
       for (const header of Object.keys(request.headers)) {
@@ -219,7 +220,7 @@ function runtimeImports(text) {
   return out;
 }
 
-test("the one native plugin is four control calls, and the C header exports four functions", () => {
+test("the runtime plugin is four control calls, and the C header exports four functions", () => {
   const plugin = read("plugins/mihon-runtime/ios/Classes/MihonRuntimePlugin.swift");
   const methods = [...plugin.matchAll(/CAPPluginMethod\(name: "([A-Za-z]+)"/g)].map((match) => match[1]).sort();
   assert.deepEqual(methods, ["pause", "start", "status", "stop"]);
@@ -233,6 +234,17 @@ test("the one native plugin is four control calls, and the C header exports four
   // Nothing in the JVM side registers a JNI entry point into the plugin.
   const host = read("plugins/mihon-runtime/ios/Classes/MihonRuntime.mm");
   assert.doesNotMatch(host, /RegisterNatives/, "a registered native method would be a surface the extension can name");
+});
+
+test("source sign-in uses an ephemeral WebView without app bridge handlers", () => {
+  const login = read("plugins/mihon-runtime/ios/Classes/WebviewLoginPlugin.swift");
+  assert.match(login, /pluginMethods: \[CAPPluginMethod\] =/);
+  assert.match(login, /websiteDataStore = \.nonPersistent\(\)/);
+  assert.match(login, /getString\("sourceHost"\)/);
+  assert.doesNotMatch(login, /addScriptMessageHandler|userContentController|WKWebsiteDataStore\.default/);
+  for (const build of [".github/workflows/ios-ipa.yml", "codemagic.yaml"]) {
+    assert.match(read(build), /WebviewLoginPlugin/);
+  }
 });
 
 test("no privacy plugin or usage description is linked into the shell", () => {

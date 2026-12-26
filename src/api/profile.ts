@@ -16,6 +16,7 @@ import type { SourceProvider } from "./source";
 import { openDatabase, type Database } from "../lib/db/open";
 import { LibraryStore } from "../lib/db/store";
 import { dbCookieJar, type CookieJar } from "../lib/webview/store";
+import { detectPlatform } from "../lib/webview/index";
 import { hostOf } from "../lib/webview/cookies";
 import { loginSource, type LoginConsent, type LoginResult } from "./mihon-bridge";
 import { grantConsent, isGranted, revokeConsent, type ConsentGrant } from "../lib/webview/consent";
@@ -35,6 +36,19 @@ import { splitId } from "./source";
 import type { Source } from "./source";
 import { createRunnerProvider, runtimeWithLang } from "../lib/hosts/runners/provider";
 import { openRunnerWorker, type OpenRunner, type RunnerFormat } from "../lib/hosts/runners/runner-worker";
+import { createAidokuProvider } from "../lib/hosts/wasm/aidoku-provider";
+import {
+  aidokuRow,
+  aidokuRuntimeFromRow,
+  validateAidokuPackage,
+  type AidokuInstallInput,
+} from "../lib/extensions/aidoku-install";
+import {
+  aidokuWorkerConfig,
+  openAidokuWorker,
+  requireAidokuTransport,
+} from "../lib/extensions/worker/aidoku-runtime";
+import type { WorkerLike } from "../lib/extensions/worker/portable-worker";
 
 export interface LibraryProfile {
   readonly kind: "device";
@@ -108,6 +122,11 @@ export interface LibraryProfile {
    * portable package is — a broken update must leave the working install in place.
    */
   installRunner(input: RunnerInstallInput): Promise<InstalledExtension>;
+  /**
+   * Install an Aidoku package: the `.aix` is validated and its provider asked for `sources()`
+   * before the row is written, so a broken update leaves the working install untouched.
+   */
+  installAidoku(input: AidokuInstallInput): Promise<InstalledExtension>;
   /** Turn an installed extension on or off. Its row and its APK stay; its sources stop appearing. */
   setExtensionEnabled(extensionId: string, enabled: boolean): Promise<void>;
   /** Forget an extension: its row, and its sources with it. The APK is the host's to drop. */
@@ -181,6 +200,8 @@ export interface OpenProfileOptions {
   dalvikBase?: string | null;
   /** Probe override for tests. */
   fetchImpl?: typeof fetch;
+  /** Worker spawn override for Aidoku install/enable/restore tests. */
+  aidokuSpawn?: () => WorkerLike;
 }
 
 /**
@@ -214,37 +235,6 @@ export async function openLibraryProfile(options: OpenProfileOptions = {}): Prom
   // this page is being served by a PC that is an HT-Server, and then its registry is the list — the
   // same list a paired phone reads, so the two screens cannot disagree.
   const hostRegistry = options.localFirst ? null : await openHostRegistry(store);
-  const config: RegistryConfig = {
-    store,
-    localFirst: options.localFirst ?? false,
-    // `null` is the local-only build; only an absent option means "the default runtime".
-    mihonBase: options.mihonBase === undefined ? apiUrl("/api/mihon") : options.mihonBase,
-    dalvikBase: options.dalvikBase === undefined ? apiUrl("/api/dalvik") : options.dalvikBase,
-    ...(options.fetchImpl === undefined ? {} : { fetchImpl: options.fetchImpl }),
-    archiveEnabled: () => switches.archive,
-    // The session: the jar this device keeps, and the UA the webview logged in with. Read on every
-    // call, because the runtime's own jar is memory-only and has no read route (matrix row HTTP-07).
-    cookies: jar,
-    userAgent: () => sessionUserAgent,
-    ...(hostRegistry === null ? {} : { extensionList: () => hostRegistry.list() }),
-  };
-  const registry = await createProviders(config);
-
-  let dalvik = registry.dalvik;
-  const providers = registry.providers;
-
-  /** The built-ins are this device's — the archive switch and the HT-Server pairing — so they never
-   * come from a host registry, which holds APKs only. */
-  async function listExtensions(): Promise<InstalledExtension[]> {
-    if (hostRegistry === null) return (await store.listExtensions()).map(row => row.extensionId === BUILTIN_SUWAYOMI_ID ? { ...row, enabled: suwayomiEnabled() } : row);
-    // A portable package or a Suwatte runner is this device's own code, never the PC's, so it
-    // belongs on this side of the split even when the APK rows come from a host registry.
-    const own = (await store.listExtensions()).filter(
-      (row) => row.builtin === true || row.portable !== undefined || row.runner !== undefined,
-    );
-    return [...own.map(row => row.extensionId === BUILTIN_SUWAYOMI_ID ? { ...row, enabled: suwayomiEnabled() } : row), ...(await hostRegistry.list())];
-  }
-
   /**
    * The consent gate, read from this device's own store.
    *
@@ -265,6 +255,39 @@ export async function openLibraryProfile(options: OpenProfileOptions = {}): Prom
       const kept = revokeConsent(grants, sourceId);
       if (kept.length !== grants.length) await store.setPref(CONSENT_PREF, kept);
     },
+  }
+
+  const config: RegistryConfig = {
+    store,
+    localFirst: options.localFirst ?? false,
+    // `null` is the local-only build; only an absent option means "the default runtime".
+    mihonBase: options.mihonBase === undefined ? apiUrl("/api/mihon") : options.mihonBase,
+    dalvikBase: options.dalvikBase === undefined ? apiUrl("/api/dalvik") : options.dalvikBase,
+    ...(options.fetchImpl === undefined ? {} : { fetchImpl: options.fetchImpl }),
+    ...(options.aidokuSpawn === undefined ? {} : { aidokuSpawn: options.aidokuSpawn }),
+    archiveEnabled: () => switches.archive,
+    // The session: the jar this device keeps, and the UA the webview logged in with. Read on every
+    // call, because the runtime's own jar is memory-only and has no read route (matrix row HTTP-07).
+    cookies: jar,
+    cookieConsent: consent.isGranted,
+    userAgent: () => sessionUserAgent,
+    ...(hostRegistry === null ? {} : { extensionList: () => hostRegistry.list() }),
+  };
+  const registry = await createProviders(config);
+
+  let dalvik = registry.dalvik;
+  const providers = registry.providers;
+
+  /** The built-ins are this device's — the archive switch and the HT-Server pairing — so they never
+   * come from a host registry, which holds APKs only. */
+  async function listExtensions(): Promise<InstalledExtension[]> {
+    if (hostRegistry === null) return (await store.listExtensions()).map(row => row.extensionId === BUILTIN_SUWAYOMI_ID ? { ...row, enabled: suwayomiEnabled() } : row);
+    // A portable package or a Suwatte runner is this device's own code, never the PC's, so it
+    // belongs on this side of the split even when the APK rows come from a host registry.
+    const own = (await store.listExtensions()).filter(
+      (row) => row.builtin === true || row.portable !== undefined || row.runner !== undefined || row.aidoku !== undefined,
+    );
+    return [...own.map(row => row.extensionId === BUILTIN_SUWAYOMI_ID ? { ...row, enabled: suwayomiEnabled() } : row), ...(await hostRegistry.list())];
   }
 
   const profile: LibraryProfile = {
@@ -535,6 +558,64 @@ export async function openLibraryProfile(options: OpenProfileOptions = {}): Prom
       registry.portable.set(input.packageId, { provider, runtime: runnerRuntime(opened) });
       return row;
     },
+    async installAidoku(input): Promise<InstalledExtension> {
+      // A packaged app has no local API server behind `/api/aidoku`; refuse before unpacking or
+      // persisting a row whose searches could never fetch anything.
+      requireAidokuTransport();
+      // Validate and unpack before touching any runtime or row: a bad archive must not cost the
+      // working install.
+      const pkg = validateAidokuPackage(input.aix);
+      const runtime = await openAidokuWorker({
+        packageId: pkg.info.id,
+        wasm: pkg.wasm,
+        info: pkg.info,
+        config: aidokuWorkerConfig(),
+        ...(options.aidokuSpawn === undefined ? {} : { spawn: options.aidokuSpawn }),
+      });
+      const provider = createAidokuProvider({ packageId: pkg.info.id, info: pkg.info, runtime });
+      let sources: Source[];
+      try {
+        // Boot first: a package that cannot answer `sources()` must not replace a working install.
+        sources = await provider.sources();
+      } catch (error) {
+        runtime.close();
+        throw error;
+      }
+      const row = aidokuRow(
+        {
+          info: pkg.info,
+          wasm: pkg.wasm,
+          ...(input.name === undefined ? {} : { name: input.name }),
+          ...(input.iconUrl === undefined ? {} : { iconUrl: input.iconUrl }),
+          ...(input.repoUrl === undefined ? {} : { repoUrl: input.repoUrl }),
+          ...(input.versionName === undefined ? {} : { versionName: input.versionName }),
+          ...(input.versionCode === undefined ? {} : { versionCode: input.versionCode }),
+          ...(input.enabled === undefined ? {} : { enabled: input.enabled }),
+        },
+        sources,
+      );
+      try {
+        await store.putExtension(row);
+      } catch (error) {
+        runtime.close();
+        throw error;
+      }
+      // Swap, never shadow: two providers for one package would answer the same ids.
+      const previous = registry.aidoku.get(pkg.info.id);
+      if (previous !== undefined) {
+        const at = providers.indexOf(previous.provider);
+        if (at >= 0) providers.splice(at, 1);
+        previous.runtime.close();
+        registry.aidoku.delete(pkg.info.id);
+      }
+      if (row.enabled === false) {
+        runtime.close();
+        return row;
+      }
+      providers.push(provider);
+      registry.aidoku.set(pkg.info.id, { provider, runtime });
+      return row;
+    },
     async setExtensionEnabled(extensionId: string, enabled: boolean): Promise<void> {
       // A portable package has no host to tell and no APK to keep: its provider is a worker this
       // profile owns, so the switch either starts one or stops one.
@@ -593,6 +674,36 @@ export async function openLibraryProfile(options: OpenProfileOptions = {}): Prom
         registry.portable.set(runnerRow.packageId, { provider, runtime: runnerRuntime(opened) });
         return;
       }
+      // An Aidoku source is the same shape of worker-owned row: its wasm stays on the row, so the
+      // switch either starts a fresh runtime or stops the live one.
+      const aidokuLeaving = (await store.listExtensions()).find(
+        (row) => row.extensionId === extensionId && row.aidoku !== undefined,
+      );
+      if (aidokuLeaving?.aidoku !== undefined) {
+        if (enabled) requireAidokuTransport();
+        await store.putExtension({ ...aidokuLeaving, enabled });
+        const live = registry.aidoku.get(aidokuLeaving.packageId);
+        if (!enabled) {
+          if (live !== undefined) {
+            const at = providers.indexOf(live.provider);
+            if (at >= 0) providers.splice(at, 1);
+            live.runtime.close();
+            registry.aidoku.delete(aidokuLeaving.packageId);
+          }
+          return;
+        }
+        if (live !== undefined) return;
+        const runtime = await aidokuRuntimeFromRow(aidokuLeaving, options.aidokuSpawn);
+        if (runtime === null) return;
+        const provider = createAidokuProvider({
+          packageId: aidokuLeaving.packageId,
+          info: aidokuLeaving.aidoku.info,
+          runtime,
+        });
+        providers.push(provider);
+        registry.aidoku.set(aidokuLeaving.packageId, { provider, runtime });
+        return;
+      }
       // A built-in has no host to tell: its provider reads this flag on the next call.
       if (isBuiltin(extensionId)) {
         const row = await store.getExtension(extensionId);
@@ -621,6 +732,11 @@ export async function openLibraryProfile(options: OpenProfileOptions = {}): Prom
         }
         return;
       }
+      if (!enabled) {
+        const row = dalvik?.extensions.find((entry) => entry.extensionId === extensionId)
+          ?? (hostRegistry === null ? await store.getExtension(extensionId) : (await hostRegistry.list()).find((entry) => entry.extensionId === extensionId));
+        for (const source of row?.sources ?? []) await consent.revoke(source.id);
+      }
       if (hostRegistry !== null) {
         await hostRegistry.setEnabled(extensionId, enabled);
         const row = (await hostRegistry.list()).find((extension) => extension.extensionId === extensionId);
@@ -645,13 +761,27 @@ export async function openLibraryProfile(options: OpenProfileOptions = {}): Prom
       // A portable package or a Suwatte runner is a row and a worker of ours: forgetting it is
       // deleting the code, which is exactly what "uninstall" means for a source that never had an APK.
       const portableLeaving = await store.getExtension(extensionId);
-      if (portableLeaving?.portable !== undefined || portableLeaving?.runner !== undefined) {
-        const live = registry.portable.get(portableLeaving.packageId);
-        if (live !== undefined) {
-          const at = providers.indexOf(live.provider);
-          if (at >= 0) providers.splice(at, 1);
-          live.runtime.close?.();
-          registry.portable.delete(portableLeaving.packageId);
+      if (
+        portableLeaving?.portable !== undefined ||
+        portableLeaving?.runner !== undefined ||
+        portableLeaving?.aidoku !== undefined
+      ) {
+        if (portableLeaving.aidoku !== undefined) {
+          const live = registry.aidoku.get(portableLeaving.packageId);
+          if (live !== undefined) {
+            const at = providers.indexOf(live.provider);
+            if (at >= 0) providers.splice(at, 1);
+            live.runtime.close();
+            registry.aidoku.delete(portableLeaving.packageId);
+          }
+        } else {
+          const live = registry.portable.get(portableLeaving.packageId);
+          if (live !== undefined) {
+            const at = providers.indexOf(live.provider);
+            if (at >= 0) providers.splice(at, 1);
+            live.runtime.close?.();
+            registry.portable.delete(portableLeaving.packageId);
+          }
         }
         for (const source of portableLeaving.sources) await consent.revoke(source.id);
         await store.removeExtension(extensionId);
@@ -685,6 +815,9 @@ export async function openLibraryProfile(options: OpenProfileOptions = {}): Prom
         throw new Error("no extension host answered /capabilities, so there is no runtime to sign in to");
       }
       const bare = sourceId.replace(/^dalvik:/, "").replace(/^src:/, "");
+      if (detectPlatform() === "capacitor" && dalvik.capabilities.sourceSessions !== 1) {
+        return { status: "unsupported", sourceId: bare, reason: "Sign-in requires an updated extension runtime with separate source sessions." };
+      }
       // The site comes from the installed extension's own source list — the same value the
       // provider hands the runtime as `source-base-url`, so both ends scope the cookies to one host.
       const found = dalvik.extensions
