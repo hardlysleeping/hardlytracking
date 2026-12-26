@@ -15,6 +15,8 @@ import { downloadRunnerSource } from "../lib/hosts/runners/suwatte/install";
 import { downloadPaperbackSource } from "../lib/hosts/runners/paperback/install";
 import { isPinnedRepo } from "../lib/extensions/pinned-repo";
 import { downloadPortableSource } from "../lib/extensions/portable-install";
+import { downloadAidokuPackage } from "../lib/extensions/aidoku-install";
+import { requireAidokuTransport } from "../lib/extensions/worker/aidoku-runtime";
 import { listDeviceExtensions, readDeviceExtensionApk } from "../lib/extensions/device";
 import {
   downloadsWriter,
@@ -695,6 +697,31 @@ class LibraryState {
     return installed;
   }
 
+  /**
+   * Install one Aidoku source: fetch its `.aix`, and let the profile validate and persist the wasm.
+   *
+   * The profile boots the worker before it writes the row, so a package that cannot start leaves a
+   * working install alone. The row keeps the wasm and metadata so a later launch needs no network.
+   */
+  async installAidokuEntry(entry: ExtensionEntry, repoUrl: string): Promise<InstalledExtension> {
+    if (this.profile === null) throw new Error(this.notOpenMessage);
+    requireAidokuTransport();
+    const profile = this.profile;
+    const aix = await downloadAidokuPackage(entry);
+    if (this.profile !== profile) throw new Error("The library changed before the extension could be installed.");
+    const installed = await profile.installAidoku({
+      aix,
+      name: entry.name,
+      ...(entry.iconUrl === undefined ? {} : { iconUrl: entry.iconUrl }),
+      ...(repoUrl === "" ? {} : { repoUrl }),
+      versionName: entry.version,
+      versionCode: entry.versionCode,
+    });
+    this.extensions = await profile.listExtensions();
+    await this.loadSources();
+    return installed;
+  }
+
   /** The entries of a repository, read once and kept for the session. */
   async repoEntries(url: string): Promise<ExtensionEntry[]> {
     const cached = this.indexes.get(url);
@@ -718,11 +745,10 @@ class LibraryState {
     // A portable package has no APK to unpack: its bytes are one provider module, and the row says
     // so. Sending it down the APK path asked the runtime to install a `.js` as an Android package.
     if (entry.portable !== undefined) return this.installPortableEntry(entry.portable, repoUrl);
-    // An Aidoku `.aix`, a Suwatte `.stt` or a Paperback `index.js` has no host in this build. The
-    // screen hides the button, and this refuses the call too: one guard, in one place, so a deep
-    // link or a restored row cannot install a package that can never run.
-    // A Suwatte or Paperback runner is JavaScript in the worker this app already runs: its own
-    // install path, because the two bundle formats are loaded by different hosts.
+    // Each remaining ecosystem has its own host: an Aidoku `.aix` runs in its wasm Worker, and a
+    // Suwatte or Paperback runner is JavaScript in the worker this app already runs. None of them
+    // goes through the Dalvik host or an APK download.
+    if (entry.ecosystem === "aidoku") return this.installAidokuEntry(entry, repoUrl);
     if (entry.ecosystem === "suwatte") return this.installSuwatteEntry(entry, repoUrl);
     if (entry.ecosystem === "paperback") return this.installPaperbackEntry(entry, repoUrl);
     const route = installRoute(entry);

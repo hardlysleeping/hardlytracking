@@ -22,8 +22,9 @@
 import { createServer, request as httpRequest } from "node:http";
 import { request as httpsRequest } from "node:https";
 import { upstreamPath } from "./upstream-path.mjs";
-import { komgaTarget } from "./komga-target.mjs";
+import { komgaTarget, mappedIPv4 } from "./komga-target.mjs";
 import { serveSuwayomi } from "./suwayomi-target.mjs";
+import { serveAidoku } from "./aidoku-proxy.mjs";
 import { networkInterfaces } from "node:os";
 import { Readable, Transform } from "node:stream";
 import { pipeline } from "node:stream/promises";
@@ -423,6 +424,10 @@ const FILE_DEADLINE_MS = 300_000;
 const FILE_TYPES = /^(application\/(pdf|zip|x-cbz|vnd\.comicbook\+zip|x-rar-compressed|vnd\.rar|octet-stream)|image\/vnd\.rar)/i;
 const HEADER_ALLOW = new Set(["user-agent", "referer", "origin", "accept", "accept-language", "cookie"]);
 
+/**
+ * `/api/img` and `/api/file` keep their historical narrower policy — no tailnet or
+ * `.lan` refusal — while sharing the IPv4-mapped IPv6 unwrap with the Komga/Aidoku guard.
+ */
 function privateHost(hostname) {
   const host = hostname.toLowerCase().replace(/^\[|\]$/g, "");
   if (host === "localhost" || host.endsWith(".local") || host.endsWith(".internal")) return true;
@@ -430,6 +435,8 @@ function privateHost(hostname) {
   if (/^10\./.test(host) || /^192\.168\./.test(host)) return true;
   if (/^172\.(1[6-9]|2\d|3[01])\./.test(host)) return true;
   if (/^169\.254\./.test(host) || /^fc|^fd|^fe80/i.test(host)) return true;
+  const mapped = mappedIPv4(host);
+  if (mapped !== null) return privateHost(mapped);
   return false;
 }
 
@@ -628,11 +635,14 @@ const server = createServer((request, response) => {
     // "Failed to fetch", with nothing in the server log.
     response.setHeader(
       "Access-Control-Allow-Headers",
-      "content-type, x-hardlytracking-token, x-hardlytracking-session, x-hardlytracking-cookies, x-hardlytracking-user-agent, source-base-url, x-mangayomi-webview-port",
+      "content-type, x-hardlytracking-token, x-hardlytracking-session, x-hardlytracking-cookies, x-hardlytracking-user-agent, source-base-url, x-mangayomi-webview-port, x-aidoku-headers",
     );
     // DELETE and PATCH are how a phone uninstalls and disables a PC's extension; a preflight that
     // does not list them is a request the browser never sends.
     response.setHeader("Access-Control-Allow-Methods", "GET, POST, PATCH, DELETE, OPTIONS");
+    // The Aidoku transport follows redirects upstream and reports where it landed; without this
+    // the page cannot read that header and sees every response as the requested URL.
+    response.setHeader("Access-Control-Expose-Headers", "x-aidoku-final-url");
     if (request.method === "OPTIONS") {
       response.writeHead(204);
       response.end();
@@ -673,6 +683,8 @@ const server = createServer((request, response) => {
     ? serveAasa
     : path === "/api/repo"
     ? serveRepo
+    : path === "/api/aidoku"
+    ? serveAidoku
     : path === "/api/img"
     ? (req, res) => serveUpstream(req, res, "image")
     : path === "/api/file"

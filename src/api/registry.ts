@@ -44,6 +44,9 @@ import { createRunnerProvider, runtimeWithLang } from "../lib/hosts/runners/prov
 import { openRunnerWorker } from "../lib/hosts/runners/runner-worker";
 import { portableConfig, portableCoversKind } from "../lib/extensions/portable-config";
 import { openPortableWorker, type WorkerLike } from "../lib/extensions/worker/portable-worker";
+import { createAidokuProvider } from "../lib/hosts/wasm/aidoku-provider";
+import { aidokuRuntimeFromRow } from "../lib/extensions/aidoku-install";
+import type { AidokuRuntime } from "../lib/extensions/worker/aidoku-runtime";
 
 export interface RegistryConfig {
   store: LibraryStore;
@@ -109,6 +112,13 @@ export interface RegistryConfig {
    * the wiring is the same either way, and the alternative is a boot nobody can test.
    */
   portableSpawn?: () => WorkerLike;
+  /**
+   * How an Aidoku source's worker is spawned.
+   *
+   * Default: a real `Worker`. Overridable so restore/enable can be tested off-device while the
+   * rest of the wiring stays the same.
+   */
+  aidokuSpawn?: () => WorkerLike;
 }
 
 /** A live host: the client to install through, and the list it reads. */
@@ -155,6 +165,13 @@ export interface ProviderSet {
    * an installed-then-updated package keeps the old code alive beside the new one.
    */
   portable: Map<string, { provider: SourceProvider; runtime: PortableRuntime }>;
+  /**
+   * Aidoku sources that are live this session, keyed by package id.
+   *
+   * Each has its own dedicated worker, so disabling, uninstalling or updating one closes that
+   * runtime instead of leaving old wasm running beside the new package.
+   */
+  aidoku: Map<string, { provider: SourceProvider; runtime: AidokuRuntime }>;
   /** `null` when no host answered `/capabilities`. */
   dalvik: DalvikHost | null;
   /** The paired HT-Server, when one answered. Its own kind, its own ids. */
@@ -255,6 +272,7 @@ export async function createProviders(config: RegistryConfig): Promise<ProviderS
   // Read once: the portable loop and the displacement rule must agree on what is installed.
   const installedRows = await config.store.listExtensions();
   const portable = new Map<string, { provider: SourceProvider; runtime: PortableRuntime }>();
+  const aidoku = new Map<string, { provider: SourceProvider; runtime: AidokuRuntime }>();
 
   const mihon = configuredMihonProvider(config);
   if (mihon !== null) providers.push(mihon);
@@ -409,6 +427,27 @@ export async function createProviders(config: RegistryConfig): Promise<ProviderS
     }
   }
 
+  /**
+   * Aidoku sources. Like runners, the wasm is on the row: booting one needs no repository and no
+   * download. Each starts in its own worker, and a source that fails to load is a warning naming
+   * it, never a boot that fails.
+   */
+  for (const row of installedRows) {
+    if (row.aidoku === undefined) continue;
+    if (row.enabled === false) continue;
+    let runtime: AidokuRuntime | null = null;
+    try {
+      runtime = await aidokuRuntimeFromRow(row, config.aidokuSpawn);
+      if (runtime === null) continue;
+      const provider = createAidokuProvider({ packageId: row.packageId, info: row.aidoku.info, runtime });
+      providers.push(provider);
+      aidoku.set(row.packageId, { provider, runtime });
+    } catch (error) {
+      runtime?.close();
+      warnings.push(`${row.name ?? row.packageId}: ${error instanceof Error ? error.message : String(error)}`);
+    }
+  }
+
   let dalvik: DalvikHost | null = null;
   const dalvikBase = config.dalvikBase === undefined ? apiUrl("/api/dalvik") : config.dalvikBase;
   if (dalvikBase !== null && !config.localFirst) {
@@ -424,7 +463,7 @@ export async function createProviders(config: RegistryConfig): Promise<ProviderS
   if (htServer.provider !== null) providers.push(htServer.provider);
   if (htServer.warning !== null) warnings.push(htServer.warning);
 
-  return { providers, portable, dalvik, htServer: htServer.host, warnings };
+  return { providers, portable, aidoku, dalvik, htServer: htServer.host, warnings };
 }
 
 /**

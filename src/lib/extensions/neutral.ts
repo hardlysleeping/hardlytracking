@@ -1,11 +1,11 @@
 /**
- * Rows from the three ecosystems this app reads but cannot yet run.
+ * Rows from ecosystems this app reads, and the host each package format needs.
  *
  * A repository index from Aidoku, Suwatte or Paperback is read like any other (see `src/lib/repos/`),
  * and the Extensions screen draws all of them in one list with one search. What differs is the
  * **host**: a Mihon row is an APK that the dalvik runtime installs, a portable row is one JavaScript
- * module this app runs itself, and an Aidoku `.aix`, a Suwatte `.stt` or a Paperback `index.js` needs
- * a host that does not exist in this build yet.
+ * module this app runs itself, and each third-party ecosystem has its own runner. Some ecosystems
+ * still have no host in this build, so their rows remain visible without an Install button.
  *
  * That difference is data, here, rather than a branch inside the view: the screen asks
  * `installRoute(entry)` and draws either a button or the sentence that says which host is missing. A
@@ -23,7 +23,7 @@ import type { ExtensionEntry } from "./index";
 export type EcosystemKind = Exclude<RepoKind, "portable">;
 
 /** Where a row's bytes would be installed, when this build has somewhere to put them. */
-export type InstallHost = "dalvik" | "portable-js" | "suwatte-js" | "paperback-js";
+export type InstallHost = "dalvik" | "portable-js" | "suwatte-js" | "paperback-js" | "aidoku-wasm";
 
 export interface InstallRoute {
   /** `null` means nothing in this build can run the package yet. */
@@ -33,14 +33,6 @@ export interface InstallRoute {
   /** One short word for the badge: `Aidoku`, `Suwatte`, `Paperback`. */
   label?: string;
 }
-
-const MISSING: Record<string, { label: string; missing: string }> = {
-  aidoku: {
-    label: "Aidoku",
-    missing:
-      "an Aidoku source (.aix): this build has no Aidoku WASM host yet, so the list can be read but the package cannot run",
-  },
-};
 
 /**
  * Which host an entry belongs to.
@@ -52,15 +44,13 @@ export function installRoute(entry: { ecosystem?: RepoKind; portable?: unknown }
   if (entry.portable !== undefined) return { host: "portable-js" };
   const ecosystem = entry.ecosystem;
   if (ecosystem === undefined || ecosystem === "mihon") return { host: "dalvik" };
+  // An Aidoku `.aix` is wasm that this app runs in its own Worker: it installs without a Dalvik host.
+  if (ecosystem === "aidoku") return { host: "aidoku-wasm", label: "Aidoku" };
   // A Suwatte or Paperback runner is JavaScript in the worker this app already has: it installs
   // like any other, through its own format's loader.
   if (ecosystem === "suwatte") return { host: "suwatte-js" };
   if (ecosystem === "paperback") return { host: "paperback-js" };
-  const known = MISSING[ecosystem];
-  if (known === undefined) {
-    return { host: null, label: ecosystem, missing: `${ecosystem} packages cannot run in this build` };
-  }
-  return { host: null, label: known.label, missing: known.missing };
+  return { host: null, label: ecosystem, missing: `${ecosystem} packages cannot run in this build` };
 }
 
 /**

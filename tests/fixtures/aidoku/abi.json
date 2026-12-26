@@ -1,7 +1,25 @@
 {
-  "source": "ar.aasq-v2.aix",
-  "wasmBytes": 190695,
+  "source": "ar.aasq-v3.aix",
+  "wasmBytes": 247120,
+  "aixBytes": 116464,
   "imports": {
+    "html": [
+      "base_uri",
+      "select_first",
+      "select",
+      "size",
+      "has_class",
+      "data",
+      "attr",
+      "html",
+      "text",
+      "own_text",
+      "tag_name",
+      "get",
+      "children",
+      "child_nodes",
+      "kind"
+    ],
     "std": [
       "destroy",
       "parse_date",
@@ -14,26 +32,19 @@
       "send_partial_result",
       "abort"
     ],
-    "html": [
-      "select_first",
-      "parse_fragment",
-      "select",
-      "size",
-      "set_text",
-      "attr",
-      "html",
-      "text",
-      "base_uri",
-      "own_text",
-      "get"
-    ],
     "net": [
-      "set_header",
-      "set_body",
-      "init",
       "send",
       "html",
+      "set_header",
+      "get_status_code",
+      "set_body",
+      "init",
+      "data_len",
+      "read_data",
       "set_url"
+    ],
+    "defaults": [
+      "get"
     ]
   },
   "exports": [

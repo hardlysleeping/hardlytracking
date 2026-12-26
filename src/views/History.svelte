@@ -131,7 +131,7 @@
   /** The provider an id names. Every id we write starts with one of these words. */
   function providerOf(seriesId: string): ProviderKind {
     const prefix = seriesId.split(":")[0];
-    const kinds: ProviderKind[] = ["mihon", "dalvik", "htserver", "komga", "local", "archive", "webdav", "suwatte"];
+    const kinds: ProviderKind[] = ["mihon", "dalvik", "htserver", "komga", "local", "archive", "webdav", "suwatte", "paperback", "aidoku"];
     return kinds.find((kind) => kind === prefix) ?? "archive";
   }
 
@@ -154,6 +154,7 @@
       dalvik: "an extension you no longer have",
       suwatte: "a Suwatte runner you no longer have",
       paperback: "a PaperBack source you no longer have",
+      aidoku: "an Aidoku source you no longer have",
     };
     return names[provider];
   }
