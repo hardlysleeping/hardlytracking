@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
+import { unzipSync } from "fflate";
 
 import {
   AIDOKU_IMPORT_TABLE,
@@ -10,9 +11,12 @@ import {
   readVarint,
 } from "../../src/lib/hosts/wasm/abi.ts";
 
-// Captured from a real package: `ar.aasq-v2.aix` → Payload/main.wasm (190 695 B, two imports of
-// the same name per module, exports listed). Re-capture with `node scripts/aidoku-spike.mjs <aix>`.
+// Captured from a real package: `ar.aasq-v3.aix` → Payload/main.wasm (247 120 B, 33 imports across
+// five modules, exports listed). Re-capture with `node scripts/aidoku-spike.mjs <aix>`.
 const abi = JSON.parse(readFileSync(fileURLToPath(new URL("../fixtures/aidoku/abi.json", import.meta.url)), "utf8"));
+const aix = new Uint8Array(
+  readFileSync(fileURLToPath(new URL("../fixtures/aidoku/ar.aasq-v3.aix", import.meta.url))),
+);
 
 // Captured from a real worker run of `ar.aasq-v3.aix` (3asq, minAppVersion 0.8.3): the search
 // result header is length 451, payload 443 bytes, capacity 516. `payloadHex` is the 443-byte payload.
@@ -25,12 +29,25 @@ test("the host covers every import a real Aidoku package asks for", () => {
   for (const [module, names] of Object.entries(abi.imports)) {
     for (const name of names) imports.push({ module, name });
   }
-  assert.equal(imports.length, 25, "the recorded package imports 25 functions");
+  assert.equal(imports.length, 33, "the recorded v3 package imports 33 functions");
   assert.deepEqual(missingImports(imports), [], "nothing in the table is missing");
   // The table is the same set, module by module — a drift in either side is a drift.
   for (const [module, names] of Object.entries(abi.imports)) {
     assert.deepEqual([...AIDOKU_IMPORT_TABLE[module]].sort(), [...names].sort(), `${module} matches`);
   }
+});
+
+test("the measured v3 imports on the real wasm are all covered", () => {
+  const files = unzipSync(aix);
+  const module = new WebAssembly.Module(files["Payload/main.wasm"]);
+  const imports = WebAssembly.Module.imports(module).map(({ module, name }) => ({ module, name }));
+  assert.equal(imports.length, 33, "the unpacked v3 wasm imports 33 functions");
+  assert.deepEqual(missingImports(imports), [], "the host table covers the real module");
+  assert.deepEqual(
+    WebAssembly.Module.exports(module).map(({ name }) => name),
+    abi.exports,
+    "the recorded exports match the real module",
+  );
 });
 
 test("an import the host has never seen is refused by name, not defaulted", () => {

@@ -1,11 +1,12 @@
 /**
  * The Aidoku WebAssembly ABI, as measured — not as documented.
  *
- * An Aidoku source is a `wasm32-unknown-unknown` module produced by `aidoku-rs`. It imports four
- * modules and calls into them for everything it cannot do itself: printing, the clock, HTTP, and
- * HTML. The table below is the import set read from a real package (`ar.aasq-v2.aix`, 190 695 B,
- * `tests/fixtures/aidoku/abi.json`), and `missingImports()` is how a host refuses an ABI it was not
- * written for instead of trapping halfway through a call.
+ * An Aidoku source is a `wasm32-unknown-unknown` module produced by `aidoku-rs`. It imports five
+ * modules and calls into them for everything it cannot do itself: printing, the clock, HTTP,
+ * defaults, and HTML. The table below is the v3 import set read from a real package
+ * (`ar.aasq-v3.aix`, 116 464 B, `Payload/main.wasm` 247 120 B, `tests/fixtures/aidoku/abi.json`),
+ * and `missingImports()` is how a host refuses an ABI it was not written for instead of trapping
+ * halfway through a call.
  *
  * ## Why this file exists in a reader with a JVM
  *
@@ -41,16 +42,23 @@
  * source that returns something else fails here rather than three layers up.
  *
  * The payload is [postcard](https://docs.rs/postcard): the length of a `Vec` is a varint, and every
- * struct is its fields in declaration order. `readVarint` reads the length prefix only — decoding a
- * whole `Manga` is `B2`'s job, and doing it here would be a second, untested model of the wire.
+ * struct is its fields in declaration order. `postcard.ts` decodes a `MangaPageResult` over this
+ * reader; `readVarint` here stays the header-level helper it has always been.
  */
 
-/** The import set a host must provide, per module. Read from a live package, not from the docs. */
+/** The import set a host must provide, per module. Read from a live v3 package, not from the docs. */
 export const AIDOKU_IMPORT_TABLE: Readonly<Record<string, readonly string[]>> = {
+  html: [
+    "base_uri", "select_first", "select", "size", "has_class", "data", "attr", "html",
+    "text", "own_text", "tag_name", "get", "children", "child_nodes", "kind",
+  ],
   std: ["destroy", "parse_date", "current_date", "buffer_len", "read_buffer"],
   env: ["print", "send_partial_result", "abort"],
-  html: ["select_first", "parse_fragment", "select", "size", "set_text", "attr", "html", "text", "base_uri", "own_text", "get"],
-  net: ["set_header", "set_body", "init", "send", "html", "set_url"],
+  net: [
+    "send", "html", "set_header", "get_status_code", "set_body", "init", "data_len",
+    "read_data", "set_url",
+  ],
+  defaults: ["get"],
 };
 
 export interface ModuleImport {
