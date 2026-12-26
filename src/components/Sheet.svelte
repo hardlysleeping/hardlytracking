@@ -8,6 +8,7 @@
    */
   import type { Snippet } from "svelte";
   import { viewport } from "../lib/layout.svelte";
+  import { closeSheetOnEscape, markSheetOpen, rememberFocus } from "../lib/sheet";
 
   interface Props {
     open: boolean;
@@ -22,16 +23,16 @@
 
   $effect(() => {
     if (!open) return;
-    const onKey = (event: KeyboardEvent) => {
-      if (event.key === "Escape") {
-        event.stopPropagation();
-        onclose();
-      }
-    };
-    addEventListener("keydown", onKey);
+    const releaseSheet = markSheetOpen();
+    const releaseEscape = closeSheetOnEscape(window, onclose);
+    const restoreFocus = rememberFocus(document);
     // Move focus into the sheet, so Tab does not walk the page behind it.
     queueMicrotask(() => panel?.focus());
-    return () => removeEventListener("keydown", onKey);
+    return () => {
+      releaseEscape();
+      releaseSheet();
+      restoreFocus();
+    };
   });
 </script>
 

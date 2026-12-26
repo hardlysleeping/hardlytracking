@@ -27,6 +27,7 @@
   import { BOOK_DEADLINE_MS, RUNTIME_DEADLINE_MS, withDeadline } from "../lib/deadline";
   import { INACTIVITY_TIMEOUT_MS, sessionEndAt, shouldEndForBackground, type SessionClose } from "../lib/history";
   import Sheet from "../components/Sheet.svelte";
+  import { sheetOpen } from "../lib/sheet";
   import { plugins } from "../state/plugins.svelte";
   import { READ_AHEAD_CHOICES, readAheadOf } from "../lib/reader-ahead";
   import { SCALE_DEFAULT, SCALE_MAX_PERCENT, SCALE_MIN_PERCENT, scaleFor, scaleOf, scalePercent, withScale } from "../lib/reader-scale";
@@ -917,7 +918,7 @@
   const following = $derived(position >= 0 && position < chapters.length - 1 ? chapters[position + 1] : null);
 
   function onKey(event: KeyboardEvent): void {
-    if (settingsOpen) return;
+    if (settingsOpen || sheetOpen()) return;
     // In a pane the library is still on screen beside the page, and typing in it is not a page
     // turn. The screen version has nothing else to type into, so it keeps the window.
     const target = event.target;
