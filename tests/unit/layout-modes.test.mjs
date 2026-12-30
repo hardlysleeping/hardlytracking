@@ -44,7 +44,7 @@ test("device classes: phone, tablet, desktop at the plan's boundaries", () => {
 test("chrome: a tablet keeps a rail, a desktop a sidebar, a phone neither", () => {
   assert.equal(railWidth("phone"), 0);
   assert.equal(railWidth("tablet"), 76);
-  assert.equal(railWidth("desktop"), 188, "a desktop sidebar holds labels, so it is wider than the rail");
+  assert.equal(railWidth("desktop"), 156, "a desktop sidebar holds labels, so it is wider than the rail");
 });
 
 test("a phone is one pane, large covers, resume in the menu", () => {
@@ -147,7 +147,7 @@ test("category navigation: automatic picks a sidebar only when the grid keeps it
   assert.equal(categoryNavPlan(1072, "automatic", 6).mode, "sidebar");
   assert.equal(categoryNavPlan(692, "automatic", 6).mode, "tabs");
   // a forced sidebar on a narrow screen falls back rather than crushing the grid
-  assert.notEqual(categoryNavPlan(600, "sidebar", 6).mode, "sidebar");
+  assert.notEqual(categoryNavPlan(587, "sidebar", 6).mode, "sidebar");
 });
 
 test("category navigation: a sidebar is never drawn at phone width", () => {
@@ -158,7 +158,7 @@ test("category navigation: a sidebar is never drawn at phone width", () => {
 
 test("a sidebar keeps one width, whatever the window", () => {
   // Chrome does not grow because the window did: a list of categories is a list at every size.
-  assert.equal(sidebarWidth(), 200);
+  assert.equal(sidebarWidth(), 168);
 });
 
 test("columns follow from the available width, and never go below two or above eight", () => {

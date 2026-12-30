@@ -15,6 +15,7 @@
    * blobs, so the extension host can be offline and the chapter still opens.
    */
   import type { LocalChapter } from "../lib/downloads/engine";
+  import OpenChapter from "../components/OpenChapter.svelte";
   import { library } from "../state/library.svelte";
   import { downloads } from "../state/downloads.svelte";
   import { settings } from "../state/settings.svelte";
@@ -746,7 +747,7 @@
         ? await guard(withDeadline(library.pageList(id), pagesDeadline, 'the page list', signal)) : null;
       const progress = await guard(withDeadline(library.profile.store.getProgress(id), RUNTIME_DEADLINE_MS, 'the library database', signal));
       index = Math.min(progress?.page ?? 0, Math.max((local?.urls.length ?? nextPages?.pages.length ?? 0) - 1, 0));
-      fromDownload = local !== null;
+      fromDownload = local !== null || nextPages?.source === "linked";
       if (local !== null) openLocal(local, signal);
       else pages = nextPages?.pages ?? [];
       // The list was not confirmed by its source this time: say so, rather than present a stored
@@ -772,7 +773,10 @@
 
       // The chapter list is a nicety for the name and the prev/next buttons; with the host down
       // it must not stop a downloaded chapter from opening, so the stored list is the fallback.
-      const list = await guard(chapterList(owner, signal));
+      const offlineList = fromDownload
+        ? await guard(withDeadline(library.profile.store.listChapters(owner), RUNTIME_DEADLINE_MS, "saved chapters", signal).catch(() => []))
+        : [];
+      const list = offlineList.length ? offlineList : await guard(chapterList(owner, signal));
       chapters = list;
       chapterName =
         list.find((row) => row.id === id)?.name ??
@@ -1022,6 +1026,7 @@
       <!-- A dead chapter must still leave a way back: the header can be hidden by the idle timer,
            and a banner with no exit is a screen the reader is trapped on. -->
       <div class="banneracts">
+        <OpenChapter id={chapterId} />
         <button class="btn" onclick={() => void load(chapterId)}>Try again</button>
         <button class="btn ghost" onclick={() => go(pathTo("series", owner))}>Back to the series</button>
         <button class="btn ghost" onclick={() => go("/library")}>Library</button>
@@ -1042,6 +1047,7 @@
         returned nothing.
       </p>
       <div class="banneracts">
+        <OpenChapter id={chapterId} />
         <button class="btn ghost" onclick={() => go(pathTo("series", owner))}>Back to the series</button>
         <button class="btn ghost" onclick={() => go("/library")}>Library</button>
       </div>
@@ -1175,6 +1181,7 @@
 </section>
 
 <Sheet open={settingsOpen} title="Reader" onclose={() => { settingsOpen = false; flushScale(); }}>
+  <OpenChapter id={chapterId} />
   <div class="group">
     <span class="label">Reading mode</span>
     <div class="chips">

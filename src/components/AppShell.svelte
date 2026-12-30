@@ -187,15 +187,8 @@
       .filter((destination): destination is Destination => destination !== undefined);
     return picked.length > 0 ? picked : DESTINATIONS;
   });
-  /**
-   * One pane or two, from the shelf's own sidebar.
-   *
-   * The library's collections column only exists when collections are laid out as a column, so
-   * putting the swap there meant most readers never saw it. It belongs to the shell's navigation
-   * column instead, where it is drawn on every route that is the library and nowhere else.
-   */
-  const paneSwap = $derived(active === "library");
-
+  const paneSwap = $derived(["library", "browse", "source", "history", "search"].includes(routeKey.split(":")[0] ?? ""));
+  const paneChoice = $derived(active === "history" ? settings.historyPane : settings.libraryPane);
   /** Collections pinned to the sidebar/rail, already filtered for the curtain and hidden shelves. */
   const collections = $derived(sidebarCollections(categories.items, privacy.locked));
 
@@ -266,38 +259,57 @@
         </div>
       {/if}
       {#if paneSwap}
-        <div class="panemenu" role="group" aria-label="Library panes">
+        <div class="panemenu" role="group" aria-label="View panes">
           <span class="plabel" aria-hidden="true">Panes</span>
-          <button
-            class="pane"
-            class:on={settings.libraryPane === "single"}
-            aria-pressed={settings.libraryPane === "single"}
-            aria-label="One pane"
-            title="One pane"
-            onclick={() => settings.set("libraryPane", "single")}
-          >1</button>
-          <button
-            class="pane"
-            class:on={settings.libraryPane === "split"}
-            aria-pressed={settings.libraryPane === "split"}
-            aria-label="Two panes"
-            title="Two panes"
-            onclick={() => settings.set("libraryPane", "split")}
-          >2</button>
-          <button
-            class="pane"
-            class:on={settings.libraryPane === "three"}
-            aria-pressed={settings.libraryPane === "three"}
-            aria-label="Three panes"
-            title="Three panes"
-            onclick={() => settings.set("libraryPane", "three")}
-          >3</button>
+          {#each ["single", "split", "three"] as mode, index (mode)}
+            {@const label = ["One pane", "Two panes", "Three panes"][index]}
+            <button
+              class="pane"
+              class:on={paneChoice === mode}
+              aria-pressed={paneChoice === mode}
+              aria-label={label}
+              title={label}
+              onclick={() => active === "history"
+                ? settings.set("historyPane", mode as typeof settings.historyPane)
+                : settings.set("libraryPane", mode as typeof settings.libraryPane)}
+            >
+              <svg viewBox="0 0 24 24" aria-hidden="true">
+                <rect x="2" y="4" width="20" height="16" rx="2" />
+                {#if index === 1}<path d="M12 4v16" />{/if}
+                {#if index === 2}<path d="M9 4v16M15 4v16" />{/if}
+              </svg>
+              <span class="name">{label}</span>
+            </button>
+          {/each}
+          <button class="pane" class:on={settings.stackedPanes} aria-pressed={settings.stackedPanes}
+            aria-label="Stack panes" title="Stack panes" disabled={paneChoice === "single"}
+            onclick={() => settings.set("stackedPanes", !settings.stackedPanes)}>
+            <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="4" width="20" height="16" rx="2" /><path d="M2 12h20" /></svg>
+            <span class="name">Stacked</span>
+          </button>
         </div>
       {/if}
     </nav>
   {/if}
 
   <main id="content" tabindex="-1" bind:this={frame}>
+    {#if device === "phone" && paneSwap && (active === "browse" || active === "search")}
+      <label class="phone-panes">
+        Panes
+        <select class="field" value={settings.stackedPanes && paneChoice !== "single" ? "stack" : paneChoice}
+          onchange={(event) => {
+            const value = event.currentTarget.value;
+            settings.set("stackedPanes", value === "stack");
+            settings.set("libraryPane", value === "stack" ? "split" : value as typeof settings.libraryPane);
+          }}>
+          <option value="auto">Automatic</option>
+          <option value="single">One pane</option>
+          <option value="split">Two side by side</option>
+          <option value="three">Three side by side</option>
+          <option value="stack">Two stacked</option>
+        </select>
+      </label>
+    {/if}
     {@render children()}
   </main>
 
@@ -400,6 +412,14 @@
      */
   }
 
+  .phone-panes {
+    display: flex;
+    align-items: center;
+    gap: var(--s2);
+    padding: calc(var(--safe-t) + var(--s2)) var(--s3) 0;
+    font-size: var(--t-sm);
+  }
+  .phone-panes select { width: auto; }
   .app.medium main {
     margin-left: var(--rail-w);
   }
@@ -531,7 +551,7 @@
     cursor: pointer;
     display: grid;
     place-items: center;
-    min-height: 28px;
+    min-height: 44px;
     border-radius: 0;
     font-size: var(--t-sm);
     font-variant-numeric: tabular-nums;
@@ -552,7 +572,7 @@
     background: var(--surface);
     flex-direction: column;
     /* Same as the sidebar: the rail is a full-height column, so its icons belong in the middle. */
-    justify-content: center;
+    justify-content: safe center;
     gap: var(--s2);
   }
 
@@ -608,30 +628,39 @@
     stroke-width: 1.9;
   }
 
-  /* Three shapes, side by side, with the sentence that says what they are. Stacked 1/2/3 in a
-     labelled sidebar reads as a list of three pages; a row of three reads as one control. */
+  .rail { overflow-y: auto; overflow-x: hidden; }
+  .rail > * { flex-shrink: 0; }
+  .rail .item { box-sizing: border-box; }
+  .rail.side .item { padding-inline: var(--s2); gap: var(--s2); }
+  .panemenu svg {
+    width: 20px;
+    height: 20px;
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 1.6;
+  }
   .rail.side .panemenu {
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-    grid-template-areas: "label label label" "a b c";
     margin-top: auto;
-    padding: var(--s1) var(--s1) var(--s1);
+    padding-top: var(--s3);
+    grid-template-columns: 1fr;
+    gap: 2px;
+    border: 0;
+    border-top: 1px solid var(--line);
+    border-radius: 0;
   }
-
   .rail.side .panemenu .pane {
-    min-height: 32px;
+    display: flex;
+    align-items: center;
+    gap: var(--s2);
+    padding-inline: var(--s2);
+    min-height: 44px;
+    border: 0;
+    border-radius: var(--r2);
+    color: var(--text-2);
   }
+  .rail.side .panemenu .pane.on { color: var(--accent); font-weight: 600; }
+  .rail.side .plabel { display: block; margin-bottom: var(--s1); }
 
-  .rail.side .panemenu .pane + .pane {
-    border-top: 0;
-    border-left: 1px solid var(--line);
-  }
-
-  .rail.side .plabel {
-    grid-area: label;
-    display: block;
-  }
-
-  /* The plain rail has no room for the word, and three numbers alone there are cryptic already. */
   .rail .plabel {
     display: none;
   }

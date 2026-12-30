@@ -831,14 +831,19 @@ class LibraryState {
   }
 
   /** Scan the remembered folder, or open Android’s picker to choose a different one. */
-  async importDownloadsFolder(choose = false): Promise<{ result: DownloadsImportResult; folder: string } | null> {
+  async importDownloadsFolder(
+    choose = false,
+    onProgress?: (state: { title: string; done: number; total: number }) => void,
+    expectedPath?: string,
+  ): Promise<{ result: DownloadsImportResult; folder: string } | null> {
     const store = this.profile?.store;
     if (store === undefined) throw new Error(this.notOpenMessage);
     const saved = choose ? null : await savedDownloadsFolder();
+    if (expectedPath && saved?.path !== expectedPath) throw new Error("Folder changed. Choose the downloads folder again.");
     const folder = saved ?? await pickDownloadsFolder();
     if (folder === null) return null;
-    const scan = await scanDownloadsFolder();
-    const result = await importDownloads(store, scan);
+    const scan = await scanDownloadsFolder(undefined, folder.path);
+    const result = await importDownloads(store, scan, { onProgress });
     if (result.series > 0 || result.chapters > 0) await this.refreshLibrary();
     return { result, folder: scan.folder?.name ?? folder.name };
   }
@@ -1113,13 +1118,13 @@ class LibraryState {
    * `source` is `"stored"` when the list came from the database, so the reader can say so instead
    * of silently showing a list the source did not just confirm.
    */
-  async pageList(chapterId: string): Promise<{ pages: Page[]; source: "source" | "stored" }> {
+  async pageList(chapterId: string): Promise<{ pages: Page[]; source: "source" | "stored" | "linked" }> {
     if (this.profile === null) return { pages: [], source: "source" };
     const store = this.profile.store;
     let failure: unknown = null;
     try {
       const linked = await linkedMihonPages(store, chapterId);
-      if (linked !== null) return { pages: linked, source: "source" };
+      if (linked !== null) return { pages: linked, source: "linked" };
     } catch (error) {
       failure = error;
     }
@@ -1269,6 +1274,13 @@ class LibraryState {
     return removed;
   }
 
+  async removeTitleHistory(titles: Set<string>): Promise<void> {
+    const store = this.profile?.store;
+    if (!store) throw new Error(this.notOpenMessage);
+    await store.removeHistoryEntries([], titles);
+    this.historyClearedAt = Date.now();
+  }
+
   async removeHistoryEntries(chapterIds: readonly string[]): Promise<void> {
     const store = this.profile?.store;
     if (store === undefined) throw new Error("The library is not open yet.");
@@ -1290,14 +1302,19 @@ class LibraryState {
       if (!titles.has(row.id)) titles.set(row.id, row.title);
       if (covers.get(row.id) === undefined && row.cover !== undefined) covers.set(row.id, row.cover);
     }
-    const chapterRows = new Map((await this.profile.store.listAllChapters()).map((chapter) => [chapter.id, chapter]));
+    const chapterRows = new Map((await this.profile.store.chaptersById(positions.slice(0, limit).map(row => row.chapterId)))
+      .map(chapter => [chapter.id, chapter]));
     // Positions arrive newest first, and Continue is one card per title. Two rows can resolve to
     // the same series when a bad link wrote a second position under the wrong id — and a duplicate
     // is not cosmetic here: the strip is keyed by series id, so it failed to render at all
     // (`each_key_duplicate`) and took the whole Library screen with it.
     const seen = new Set<string>();
     const rows: Array<{ seriesId: string; title: string; cover?: string; chapterId: string; page: number; chapterName: string }> = [];
-    for (const row of positions) {
+    for (const [index, row] of positions.entries()) {
+      if (index >= limit) {
+        const chapter = await this.profile.store.getChapter(row.chapterId);
+        if (chapter) chapterRows.set(row.chapterId, chapter);
+      }
       // The stored id is the series the reader was opened under; the chapter mirror says which
       // series the chapter actually belongs to, and it wins when they disagree (see
       // `seriesOfPosition`). Otherwise one stale link leaves a resume row pointing at a series that
@@ -1470,9 +1487,9 @@ class LibraryState {
    * again. Four titles at a time, because a phone asking sixty extensions at once is a stall, and a
    * title that fails is skipped rather than failing the refresh.
    */
-  async refreshUpdates(limit = 150): Promise<UpdateRow[]> {
+  async refreshUpdates(): Promise<UpdateRow[]> {
     if (this.profile === null) return [];
-    const queue = this.library.slice(0, limit);
+    const queue = [...this.library];
     const rows: UpdateRow[] = [];
     let failed = 0;
     const worker = async (): Promise<void> => {

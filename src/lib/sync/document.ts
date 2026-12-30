@@ -33,6 +33,8 @@ export const SYNC_VERSION = 3;
 
 /** One row of the library, as it travels. `addedAt` is local bookkeeping and stays home. */
 export interface SyncSeries {
+  /** A Mihon history title outside the saved library. */
+  favorite?: boolean;
   id: string;
   provider: ProviderKind;
   title: string;
@@ -511,6 +513,7 @@ function normaliseRow(collection: Collection, raw: unknown, index: number): Reco
         ...maybe("description"),
         ...maybe("status"),
         categoryIds: strings("categoryIds"),
+        ...(row.favorite === false ? { favorite: false } : {}),
         ...stamp,
       };
     case "categories":

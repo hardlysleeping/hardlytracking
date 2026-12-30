@@ -21,10 +21,11 @@ const css = readFileSync(join(root, "src/app.css"), "utf8");
 
 /** One selector's declarations, from `selector {` to its closing brace. */
 function declarations(selector) {
-  const at = css.indexOf(`${selector} {`);
-  assert.notEqual(at, -1, `${selector} is missing from app.css`);
-  const end = css.indexOf("}", at);
-  return css.slice(at, end);
+  // Separate token groups can share a selector. Only consider top-level rules.
+  const rules = css.split("\n").flatMap((line, i, lines) =>
+    line === `${selector} {` ? [lines.slice(i).join("\n").split("}")[0]] : []);
+  assert.ok(rules.length, `${selector} is missing from app.css`);
+  return rules.reverse().join("\n");
 }
 
 function token(block, name) {

@@ -23,6 +23,12 @@
   import Software from "./views/Software.svelte";
   import Settings from "./views/Settings.svelte";
   import Messages from "./views/Messages.svelte";
+  import { backup } from "./state/backup.svelte";
+  $effect(() => {
+    if (backup.busy || backup.error || !backup.notice || backup.dismissed) return;
+    const timer = setTimeout(() => { backup.dismissed = true; }, 8000);
+    return () => clearTimeout(timer);
+  });
   import Backup from "./views/Backup.svelte";
   import Welcome from "./components/Welcome.svelte";
   import GlobalWarning from "./components/GlobalWarning.svelte";
@@ -335,7 +341,49 @@ import { sourceMarks } from "./state/source-marks.svelte";
 -->
 <SlowNotice />
 
+{#if route.name !== "backup" && !backup.dismissed && (backup.busy || backup.error || backup.pending || backup.notice)}
+  <div class="backup-status" role="status">
+    <button onclick={() => go("/backup")}>
+      {#if backup.busy}
+        {backup.busy}
+        {#if backup.counts} · {Math.floor(100 * backup.counts.done / backup.counts.total)}%{/if}
+      {:else if backup.error}
+        Backup needs attention
+      {:else if backup.pending}
+        Review backup
+      {:else}
+        {backup.notice?.split(". ")[0]}
+      {/if}
+    </button>
+    {#if !backup.busy}
+      <button aria-label="Dismiss backup status" onclick={() => backup.dismissed = true}>×</button>
+    {/if}
+  </div>
+{/if}
+
 <style>
+  .backup-status {
+    position: fixed;
+    bottom: calc(var(--safe-b) + var(--nav-h) + 12px);
+    right: calc(var(--safe-r) + 12px);
+    max-width: calc(100vw - 24px);
+    z-index: 25;
+    display: flex;
+    background: var(--surface);
+    color: var(--text-1);
+    border: 1px solid var(--accent);
+    border-radius: var(--r3);
+    box-shadow: 0 4px 16px #0002;
+  }
+  .backup-status button {
+    min-height: 44px;
+    min-width: 44px;
+    padding-inline: var(--s3);
+    font-size: var(--t-sm);
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+  }
   .boot {
     padding: var(--s5) var(--s4);
     color: var(--text-2);

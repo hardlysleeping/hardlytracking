@@ -16,12 +16,14 @@
   import { tick } from "svelte";
   import { library } from "../state/library.svelte";
   import { libraryMemory } from "../state/libraryview.svelte";
+  import { libraryCache } from "../state/libraryview.svelte";
   import { categories } from "../state/categories.svelte";
   import { settings } from "../state/settings.svelte";
   import { downloads } from "../state/downloads.svelte";
   import { viewStateKey } from "../lib/history";
   import CategoryRail from "../components/CategoryRail.svelte";
   import Reader from "./Reader.svelte";
+  import PaneReader from "../components/PaneReader.svelte";
   import { readerPane } from "../state/reader-pane.svelte";
   import SeriesGrid from "../components/SeriesGrid.svelte";
   import BrowseDisplay from "../components/BrowseDisplay.svelte";
@@ -39,6 +41,7 @@
   import OverflowSheet, { type LibraryStats } from "../components/OverflowSheet.svelte";
   import FilterSheet from "../components/FilterSheet.svelte";
   import ChipRow from "../components/ChipRow.svelte";
+  import AlphabetSlider from "../components/AlphabetSlider.svelte";
   import CollectionTabs from "../components/CollectionTabs.svelte";
   import ContinueRail from "../components/ContinueRail.svelte";
   import SortSheet from "../components/SortSheet.svelte";
@@ -285,8 +288,17 @@
 
   async function restoreView(collectionId: string | null): Promise<void> {
     const key = viewStateKey(collectionId);
-    const row = await library.viewState(collectionId);
     savedKey = key;
+    if (libraryMemory.viewKey === key) {
+      // Back on the collection this session already restored: settings still hold its view, so
+      // there is no database read, no filter rewrite and no flicker. Only the offset is reapplied.
+      restoring = false;
+      const target = libraryMemory.scroll;
+      if (target > 0) await restoreScroll(target);
+      return;
+    }
+    const row = await library.viewState(collectionId);
+    libraryMemory.viewKey = key;
     if (row === undefined) {
       restoring = false;
       saveViewSoon();
@@ -339,9 +351,14 @@
       void library.saveViewState(savedKey === "all" ? null : savedKey, captureViewState());
     };
     const box = scroller();
+    let scrollFrame = 0;
     const onScroll = (): void => {
-      libraryMemory.scroll = box?.scrollTop ?? 0;
-      saveViewSoon();
+      if (scrollFrame !== 0) return;
+      scrollFrame = requestAnimationFrame(() => {
+        scrollFrame = 0;
+        libraryMemory.scroll = box?.scrollTop ?? 0;
+        saveViewSoon();
+      });
     };
     box?.addEventListener("scroll", onScroll, { passive: true });
     const onHide = (): void => {
@@ -351,6 +368,7 @@
     document.addEventListener("visibilitychange", onHide);
 
     return () => {
+      if (scrollFrame !== 0) cancelAnimationFrame(scrollFrame);
       box?.removeEventListener("scroll", onScroll);
       window.removeEventListener("pagehide", flush);
       document.removeEventListener("visibilitychange", onHide);
@@ -380,7 +398,7 @@
       splitRatio: dragRatio ?? settings.splitRatio,
       splitRatio3: dragRatio3 ?? settings.splitRatio3,
       detailShare: dragShare ?? settings.detailShare,
-      pane: settings.libraryPane,
+      pane: settings.libraryPane, stacked: settings.stackedPanes,
     }),
   );
 
@@ -410,7 +428,7 @@
    * the field and the tab row can only ever occupy the two columns beside it. It is not a column
    * of the library page; it is the reader, and the reader has always been the whole screen.
    */
-  const thirds = $derived(layout.thirdWidth > 0 && initialTab !== "updates" && initialTab !== "downloads");
+  const thirds = $derived(!layout.stack && layout.thirdWidth > 0 && initialTab !== "updates" && initialTab !== "downloads");
   /**
    * The reader is the page here: one pane reading, or a spread that has taken both.
    *
@@ -430,9 +448,9 @@
    * are gathered together: a filter or a sort must never ask the database anything mid-render.
    */
   /** seriesId -> the source id its mapping names, when one exists. */
-  let mappedSource = $state<Map<string, { provider: string; sourceId: string }>>(new Map());
+  const mappedSource = $derived(libraryCache.mappedSource);
 
-  let bookSizes = $state<Map<string, number>>(new Map());
+  const bookSizes = $derived(libraryCache.bookSizes);
   const fileSizes = $derived.by(() => {
     const sizes = new Map<string, number>();
     for (const row of downloads.rows) if (row.bytes > 0) sizes.set(row.seriesId, (sizes.get(row.seriesId) ?? 0) + row.bytes);
@@ -440,29 +458,16 @@
     return sizes;
   });
 
-  let counts = $state<{
-    unread: Map<string, number>;
-    total: Map<string, number>;
-    lastRead: Map<string, number>;
-    status: Map<string, string>;
-    lastUpdated: Map<string, number>;
-    /** Series bound to a tracker. A tracker row is not a source mapping — it is a list entry. */
-    tracked: Set<string>;
-  }>({
-    unread: new Map(),
-    total: new Map(),
-    lastRead: new Map(),
-    status: new Map(),
-    lastUpdated: new Map(),
-    tracked: new Set(),
-  });
+  const counts = $derived(libraryCache.counts);
 
+  const linkedCounts = $derived(libraryCache.linkedCounts);
+  const linkedChapters = $derived(libraryCache.linkedChapters);
   async function recount(): Promise<void> {
     const store = library.profile?.store;
     if (store === undefined) return;
-    const [chapters, prefs, positions, mappings, trackerRows] = await Promise.all([
-      store.listAllChapters(),
-      store.listPrefs(),
+    const revision = store.screenRevision();
+    const [stats, positions, mappings, trackerRows, books] = await Promise.all([
+      store.libraryCounts(),
       store.listPositions(),
       // A `mihon:12` id does not name its source; the stored mapping is the only thing that does.
       // Read here, in the same pass as the counts, so hiding a Suwayomi source works like hiding a
@@ -470,25 +475,21 @@
       store.listMappings(),
       // The Tracked filter asks about tracker bindings, which only this store knows.
       store.listTrackers(),
+      // File sizes come from metadata only: listing a book here must never read a comic file.
+      store.listBookMetadata(),
     ]);
-    bookSizes = new Map((await store.listBookMetadata()).map((book) => [book.seriesId, book.bytes]));
+    if (library.profile?.store !== store) return;
+    const { unread, total, lastUpdated } = stats;
+    libraryCache.store = store;
+    libraryCache.revision = revision;
+    libraryCache.loaded = true;
+    libraryCache.bookSizes = new Map(books.map((book) => [book.seriesId, book.bytes]));
     // The whole mapping, not just the source id: a migrated title is governed by the source it
     // reads from now, and only the mapping knows which one that is.
-    mappedSource = new Map(mappings.map((row) => [row.seriesId, { provider: row.provider, sourceId: row.sourceId }]));
-    const read = new Set(
-      prefs.filter((row) => String(row.key).startsWith("read:")).filter((row) => row.value === true).map((row) => String(row.key).slice(5)),
-    );
-    const unread = new Map<string, number>();
-    const total = new Map<string, number>();
-    const lastUpdated = new Map<string, number>();
-    for (const chapter of chapters) {
-      total.set(chapter.seriesId, (total.get(chapter.seriesId) ?? 0) + 1);
-      const at = chapter.uploadedAt ?? 0;
-      if (at > (lastUpdated.get(chapter.seriesId) ?? 0)) lastUpdated.set(chapter.seriesId, at);
-      if (chapter.read || read.has(chapter.id)) continue;
-      unread.set(chapter.seriesId, (unread.get(chapter.seriesId) ?? 0) + 1);
-    }
-    counts = {
+    libraryCache.mappedSource = new Map(mappings.map((row) => [row.seriesId, { provider: row.provider, sourceId: row.sourceId }]));
+    libraryCache.linkedCounts = stats.linkedCounts;
+    libraryCache.linkedChapters = stats.linked;
+    libraryCache.counts = {
       unread,
       total,
       lastUpdated,
@@ -502,6 +503,11 @@
 
   $effect(() => {
     if (library.profile === null) return;
+    void library.library;
+    const store = library.profile.store;
+    // The module cache already holds this store's screen data and nothing the shelf shows was
+    // written since: coming back to the Library paints it without reading the database again.
+    if (libraryCache.store === store && libraryCache.loaded && libraryCache.revision === store.screenRevision()) return;
     void recount();
   });
 
@@ -510,8 +516,8 @@
 
   /** A download finishing changes the downloaded badge and the filter, without a full recount. */
   const downloaded = $derived.by(() => {
-    const map = new Map<string, number>();
-    for (const row of downloads.rows) map.set(row.seriesId, (map.get(row.seriesId) ?? 0) + 1);
+    const map = new Map(linkedCounts);
+    for (const row of downloads.rows) if (!linkedChapters.has(row.chapterId)) map.set(row.seriesId, (map.get(row.seriesId) ?? 0) + 1);
     return map;
   });
 
@@ -534,10 +540,15 @@
   });
 
   /** Continue reading, newest first — the shortcut back into a book. */
-  let continuing = $state<Array<{ seriesId: string; chapterId: string; page: number; title: string; cover?: string; chapterName: string }>>([]);
+  const continuing = $derived(libraryCache.continuing);
   $effect(() => {
     if (library.profile === null) return;
-    void library.continueReading(20).then((rows) => (continuing = rows));
+    void library.library;
+    const store = library.profile.store;
+    if (libraryCache.store === store && libraryCache.loaded && libraryCache.revision === store.screenRevision()) return;
+    void library.continueReading(20).then((rows) => {
+      if (library.profile?.store === store) libraryCache.continuing = rows;
+    });
   });
 
   /**
@@ -587,6 +598,18 @@
     settings.set("libraryFilter", { ...EMPTY_FILTER, statuses: [], sources: [] });
   }
 
+  /** The direct Downloaded toggle: one tap from the shelf, never behind the Filter sheet. */
+  function toggleDownloaded(): void {
+    const active = effectiveFilter.downloaded && !effectiveFilter.notDownloaded;
+    if (active) {
+      settings.set("libraryFilter", { ...filter, downloaded: false });
+      if (parseSearch(query).filter.downloaded) libraryMemory.query = withoutOperator(query, "downloaded");
+      return;
+    }
+    settings.set("libraryFilter", { ...filter, downloaded: true, notDownloaded: false });
+    if (parseSearch(query).filter.notDownloaded) libraryMemory.query = withoutOperator(query, "notDownloaded");
+  }
+
   /**
    * Take one chip back. A chip that came from the search box is removed from the box — the sheet
    * never held it, so clearing the sheet's field would do nothing.
@@ -633,8 +656,16 @@
   }
 
   /** Each collection remembers its own key and direction; All is the fallback. */
+  let headerHeight = $state(0);
+  let tabsHeight = $state(0);
+  let columnHeight = $state(0);
+  let shelfGrid = $state<ReturnType<typeof SeriesGrid>>();
+  const tabsTop = $derived(layout.stack ? 0 : headerHeight);
+  const indexTop = $derived(tabsTop + (layout.categoryNav.mode === "sidebar" ? 0 : tabsHeight));
   const sortSpec = $derived<SortSpec>(sortKeyOf(settings.sortByCollection, selected));
 
+  // Text searches rank by relevance before applying the chosen sort.
+  const alphabetical = $derived(sortSpec.key === "title" && !parseSearch(query).terms.length);
   const sortLabel = $derived(SORT_OPTIONS.find((option) => option.key === sortSpec.key)?.label ?? "Title");
 
   /** Applying a sort writes only the collection it was applied to. */
@@ -701,6 +732,7 @@
    */
   function pick(row: Series): void {
     if (layout.mode === "split") {
+      if (!layout.thirdWidth) readerPane.close();
       picked = row.id;
       return;
     }
@@ -987,7 +1019,7 @@
 
 <section class="view" class:split={layout.mode === "split"} class:thirds class:reading={readingPage}>
   <div class="sheet">
-  <div class="pin">
+  <div class="pin" bind:offsetHeight={headerHeight}>
   {#if initialTab !== "titles"}<PageMenu title="Library" current="library" />{:else}
   <LibraryHeader
     bind:this={header}
@@ -1039,7 +1071,7 @@
 
   <div class="body">
     {#if layout.categoryNav.mode === "sidebar"}
-      <aside class="collections" style:width={`${layout.sidebarWidth}px`} aria-label="Collections">
+      <aside class="collections" style:--header-height={`${headerHeight}px`} style:width={`${layout.sidebarWidth}px`} aria-label="Collections">
         <button class="crow" class:on={selected === null} aria-current={selected === null ? "true" : undefined} onclick={() => setCollection(null)}>
           All
         </button>
@@ -1058,8 +1090,8 @@
       </aside>
     {/if}
 
-    <div class="panes" class:spread class:solo bind:this={panes}>
-      <div class="column">
+    <div class="panes" class:stacked={layout.stack && !readingPage} class:pair={layout.stack && layout.thirdWidth > 0} style:--shelf={`${layout.gridWidth}fr`} style:--pair={`${layout.detailWidth}fr`} class:spread class:solo bind:this={panes}>
+      <div class="column" bind:clientHeight={columnHeight}>
         <!--
           The pin is a seat in the band, beside the eye and the lock. Only the curtain moves it, and
           then it goes to the top bar (see LibraryHeader). The band belongs to the shelf — it says
@@ -1068,16 +1100,6 @@
         -->
         <LibraryBand />
         {#if library.library.length > 0}
-        {#if layout.categoryNav.mode !== "sidebar"}
-        <CollectionTabs
-          categories={categories.items}
-          visible={shownCategories}
-          {selected}
-          onselect={(id) => setCollection(id)}
-          onedit={() => (categoriesOpen = true)}
-        />
-        {/if}
-
         {#if continueVisible && settings.continuePosition === "above"}
           <ContinueRail rows={continueRows} size={settings.continueSize} />
         {/if}
@@ -1111,6 +1133,15 @@
           {/if}
         </div>
 
+        <div class="quickfilters" role="group" aria-label="Quick filters">
+          <button
+            class="chip"
+            class:on={effectiveFilter.downloaded && !effectiveFilter.notDownloaded}
+            aria-pressed={effectiveFilter.downloaded && !effectiveFilter.notDownloaded}
+            onclick={toggleDownloaded}
+          >Downloaded</button>
+        </div>
+
         <ChipRow chips={filterChips} onremove={removeChip} />
 
         {#if continueVisible && settings.continuePosition === "below"}
@@ -1130,6 +1161,18 @@
         {/if}
 
         <BrowseDisplay />
+        {#if library.library.length > 0 && layout.categoryNav.mode !== "sidebar"}
+        <CollectionTabs
+          top={tabsTop}
+          bind:height={tabsHeight}
+          categories={categories.items}
+          visible={shownCategories}
+          {selected}
+          onselect={(id) => setCollection(id)}
+          onedit={() => (categoriesOpen = true)}
+        />
+        {/if}
+
         {#if !library.ready}
           <p class="empty">Opening the library…</p>
         {:else if rows.length === 0 && library.library.length === 0}
@@ -1155,32 +1198,48 @@
             </div>
           </div>
         {:else}
-          <SeriesGrid
-            series={rows}
-            view={settings.libraryView}
-            cover={cover}
-    titlePlacement={settings.browseTitle}
-    rowStyle={settings.rowStyle}
-            sizes={fileSizes}
-            totals={counts.total}
-            empty={emptyMessage}
-            current={layout.mode === "split" ? picked : current}
-            {selection}
-            {unread}
-            onpick={pick}
-            onselect={onSelect}
-            reorderable={sortSpec.key === "manual"}
-            onmove={moveRow}
-            {badges}
-            {resume}
-            onlongpress={(series) => {
-              selection = new Set([series.id]);
-            }}
-          />
+          <div
+            class="catalog"
+            style:--index-top={`${indexTop}px`}
+            style:--index-space={layout.stack ? `${columnHeight}px` : "calc(100dvh - var(--nav-h) - var(--safe-b))"}
+          >
+            <div class="shelf">
+              {#key layout.stack ? "column" : thirds ? "sheet" : "main"}
+                <SeriesGrid
+                  bind:this={shelfGrid}
+                  series={rows}
+                  view={settings.libraryView}
+                  cover={cover}
+                  titlePlacement={settings.browseTitle}
+                  preferredColumns={settings.browseColumns}
+                  rowStyle={settings.rowStyle}
+                  sizes={fileSizes}
+                  totals={counts.total}
+                  empty={emptyMessage}
+                  current={layout.mode === "split" ? picked : current}
+                  {selection}
+                  {unread}
+                  onpick={pick}
+                  onselect={onSelect}
+                  reorderable={sortSpec.key === "manual"}
+                  onmove={moveRow}
+                  {badges}
+                  {resume}
+                  onlongpress={(series) => {
+                    selection = new Set([series.id]);
+                  }}
+                />
+              {/key}
+            </div>
+            {#if alphabetical && rows.length > 0}
+              <AlphabetSlider {rows} descending={sortSpec.dir === "desc"} onjump={(index) => shelfGrid?.jumpTo(index, indexTop)} />
+            {/if}
+          </div>
         {/if}
       </div>
 
       {#if layout.mode === "split"}
+        {#if !layout.stack}
         <div
           class="divider"
           role="separator"
@@ -1190,6 +1249,7 @@
           onpointerdown={startDrag}
           ondblclick={resetDrag}
         ></div>
+        {/if}
 
         <!-- The second column: the series page, or the chapter when two panes are a reader. -->
         <aside
@@ -1213,6 +1273,9 @@
           {/if}
         </aside>
 
+        {#if layout.stack && layout.thirdWidth}
+          <aside class="detail reading" aria-label="Reader"><PaneReader /></aside>
+        {/if}
       {:else if openChapter !== null}
         <!-- One column, reading: the shelf gives its place to the page and comes back on close. -->
         <aside class="detail reading" style:width="100%" aria-label="Reader">
@@ -1348,7 +1411,7 @@
   {stats}
 />
 
-<Sheet open={categoriesOpen} title={selection === null ? "Categories" : "Collections"} onclose={() => (categoriesOpen = false)}>
+<Sheet open={categoriesOpen} title={selection === null ? "Categories" : "Collections"} wide onclose={() => (categoriesOpen = false)}>
   {#if selection !== null}
     <p class="muted">{selection.size} selected — tick the collections they belong in.</p>
     <div class="picklist">
@@ -1372,6 +1435,7 @@
   {:else}
     <CategoryRail
       {selected}
+      wide={viewport.size !== "compact"}
       onselect={(id) => {
         setCollection(id);
         categoriesOpen = false;
@@ -1418,15 +1482,8 @@
     font-size: 13px;
     line-height: 1.35;
   }
-  .view :global([role="tablist"][aria-label="Categories"]) {
-    flex-wrap: wrap;
-    overflow: visible;
-  }
-  .view :global([role="tablist"][aria-label="Categories"] .chip) {
-    max-width: 100%;
-    white-space: normal;
-    overflow-wrap: anywhere;
-  }
+  .catalog { display: grid; grid-template-columns: minmax(0, 1fr) auto; }
+  .shelf { min-width: 0; }
   .view {
     min-width: 0;
     box-sizing: border-box;
@@ -1513,9 +1570,10 @@
     height: 100dvh;
     overflow: hidden;
   }
-  .view.reading > .pin,
+  .view.reading > .sheet > .pin,
   .view.reading :global(.bandbox) { display: none; }
-  .view.reading .body { flex: 1; min-height: 0; }
+  .view.reading .sheet { height: 100%; }
+  .view.reading .body { height: 100%; min-height: 0; }
   .view.reading .panes { height: 100%; }
   .view.reading .detail.reading {
     height: 100%;
@@ -1556,9 +1614,9 @@
   .collections {
     flex: none;
     position: sticky;
-    top: var(--s4);
+    top: var(--header-height);
     align-self: flex-start;
-    max-height: calc(100dvh - var(--s4) * 2);
+    max-height: calc(100dvh - var(--header-height) - var(--s4));
     overflow-y: auto;
     display: grid;
     gap: 2px;
@@ -1660,9 +1718,9 @@
   .detail {
     flex: none;
     position: sticky;
-    top: var(--s4);
+    top: var(--header-height);
     align-self: flex-start;
-    max-height: calc(100dvh - var(--s4) * 2);
+    max-height: calc(100dvh - var(--header-height) - var(--s4));
     overflow-y: auto;
     box-sizing: border-box;
     border-left: 1px solid var(--line);
@@ -1676,6 +1734,12 @@
     color: var(--text-3);
   }
 
+  .quickfilters {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--s2);
+    margin-bottom: var(--s3);
+  }
   .tools {
     display: flex;
     flex-wrap: wrap;
@@ -1788,4 +1852,25 @@
     flex-wrap: wrap;
     gap: var(--s2);
   }
+
+  .panes.stacked {
+    display: grid;
+    height: calc(100dvh - var(--s4) * 2 - var(--nav-h) - var(--safe-b));
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: repeat(2, minmax(0, 1fr));
+    gap: var(--s2);
+  }
+  .panes.stacked.pair { grid-template-columns: minmax(0, var(--shelf)) minmax(0, var(--pair)); }
+  .panes.pair .column { grid-row: span 2; }
+  .view.split .stacked > .column, .view.split .stacked > .detail {
+    position: relative;
+    top: auto;
+    min-height: 0;
+    min-width: 0;
+    height: 100%;
+    width: 100% !important;
+    max-width: none;
+    overflow: auto;
+  }
+  .stacked .detail { border: 0; border-top: 1px solid var(--line); }
 </style>

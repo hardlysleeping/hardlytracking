@@ -125,16 +125,20 @@
 
   <!-- The timeline's shape belongs to the page it draws, so it is set here rather than in Layout. -->
   <label class="row">
-    <span>History panes<em class="sub">Two panes: the timeline on the left, the entry you pick on the right.</em></span>
+    <span>History panes<em class="sub">Show the timeline, selected entry and reader.</em></span>
     <select
       class="field"
       value={settings.historyPane}
       onchange={(event) => settings.set("historyPane", event.currentTarget.value as typeof settings.historyPane)}
     >
-      {#each PANE_CHOICES.filter((choice) => choice.id !== "three") as choice (choice.id)}
+      {#each PANE_CHOICES as choice (choice.id)}
         <option value={choice.id}>{choice.label}</option>
       {/each}
     </select>
+  </label>
+  <label class="row">
+    <span>Stack panes<em class="sub">Across all views, place the last two panes one above the other.</em></span>
+    <input type="checkbox" checked={settings.stackedPanes} onchange={(event) => settings.set("stackedPanes", event.currentTarget.checked)} />
   </label>
 
   {#if clearing === null}

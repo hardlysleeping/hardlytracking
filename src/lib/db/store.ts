@@ -14,7 +14,7 @@ import { normaliseCategories, type Category } from "../categories";
 import { normaliseSourceMarks, type SourceMark } from "../marks";
 import type { AlternateMapping } from "../migrate";
 import type { LibraryFilter } from "../library/filter";
-import type { Database } from "./open";
+import type { Database, StoreName } from "./open";
 
 export interface ProgressRow {
   chapterId: string;
@@ -57,6 +57,7 @@ export interface SessionRow {
  * and the cover, kept the first time the app saw the series anywhere.
  */
 export interface KnownSeriesRow {
+  imported?: Series;
   id: string;
   title: string;
   cover?: string;
@@ -233,23 +234,195 @@ export interface BookLocation {
   ext: string;
 }
 
+/** Stores whose rows the Library shelf reads; a write here makes its cached screen data stale. */
+const LIBRARY_STORES: StoreName[] = [
+  "series",
+  "chapters",
+  "prefs",
+  "position",
+  "mappings",
+  "trackers",
+  "books",
+  "knownSeries",
+];
+
 export class LibraryStore {
   private readonly db: Database;
 
   /** The engine itself, for the few things that are storage rather than library (the image cache). */
   readonly database: Database;
 
+  /** Per-store write counters, so views can keep loaded screen data while nothing changed. */
+  private readonly revisions = new Map<StoreName, number>();
+
   constructor(db: Database) {
-    this.db = db;
     this.database = db;
+    const bump = (store: StoreName): void => {
+      this.revisions.set(store, this.revisionOf(store) + 1);
+    };
+    // Every write this store makes runs through the wrapper, so no method can forget to say the
+    // shelf it feeds has changed. The raw engine is still exposed as `database` for the image cache
+    // and plugin storage, whose writes must not invalidate the Library.
+    this.db = {
+      get: <T>(store: StoreName, key: string) => db.get<T>(store, key),
+      all: <T>(store: StoreName) => db.all<T>(store),
+      prefix: <T>(store: StoreName, prefix: string) => db.prefix<T>(store, prefix),
+      byOwner: <T>(store: StoreName, owner: string) => db.byOwner<T>(store, owner),
+      put: (store, value) => db.put(store, value).then(() => bump(store)),
+      remove: (store, key) => db.remove(store, key).then(() => bump(store)),
+      ...(db.getMany
+        ? { getMany: <T>(store: StoreName, keys: string[]) => db.getMany!<T>(store, keys) }
+        : {}),
+      ...(db.putMany
+        ? {
+            putMany: (store: StoreName, rows: Record<string, unknown>[]) =>
+              db.putMany!(store, rows).then(() => bump(store)),
+          }
+        : {}),
+      ...(db.historyCandidates ? { historyCandidates: () => db.historyCandidates!() } : {}),
+    };
+  }
+
+  /** How many writes `store` has taken through this store instance. */
+  revisionOf(store: StoreName): number {
+    return this.revisions.get(store) ?? 0;
+  }
+
+  /** Changes whenever anything the Library shelf displays has changed. */
+  screenRevision(): number {
+    return LIBRARY_STORES.reduce((total, store) => total + this.revisionOf(store), 0);
+  }
+
+  private async keyed<T>(store: StoreName, keys: string[]): Promise<T[]> {
+    if (this.db.getMany) return this.db.getMany<T>(store, keys);
+    const rows = await Promise.all(keys.map(key => this.db.get<T>(store, key)));
+    return rows.filter(row => row !== undefined) as T[];
+  }
+
+  chaptersById(ids: string[]) {
+    return this.keyed<Chapter>("chapters", ids);
+  }
+
+  async chapterFlags(chapters: Chapter[]) {
+    const keys = chapters.flatMap(({ id }) => [`read:${id}`, `mihonDownload:${id}`]);
+    const flags = await this.keyed<{ key: string; value: unknown }>("prefs", keys);
+    const read = new Set<string>();
+    const linked = new Set<string>();
+    for (const { key, value } of flags) {
+      if (key.startsWith("read:") && value === true) read.add(key.slice(5));
+      if (key.startsWith("mihonDownload:")) linked.add(key.slice("mihonDownload:".length));
+    }
+    return { read, linked };
+  }
+
+  // Keep only aggregates in memory. Chapter images and full chapter lists never enter this cache.
+  private countsCache?: ReturnType<LibraryStore["computeCounts"]>;
+  libraryCounts() {
+    if (!this.countsCache) {
+      const work = this.computeCounts();
+      this.countsCache = work;
+      void work.catch(() => { if (this.countsCache === work) this.countsCache = undefined; });
+    }
+    return this.countsCache;
+  }
+
+  private async computeCounts() {
+    const [chapters, marks, links] = await Promise.all([
+      this.listAllChapters(),
+      this.db.prefix<{ key: string; value: unknown }>("prefs", "read:"),
+      this.db.prefix<{ key: string }>("prefs", "mihonDownload:"),
+    ]);
+    const read = new Set(marks.filter(row => row.value === true).map(row => row.key.slice(5)));
+    const linked = new Set(links.map(row => row.key.slice("mihonDownload:".length)));
+    const linkedCounts = new Map<string, number>();
+    const unread = new Map<string, number>();
+    const total = new Map<string, number>();
+    const lastUpdated = new Map<string, number>();
+    for (const chapter of chapters) {
+      const id = chapter.seriesId;
+      if (linked.has(chapter.id)) linkedCounts.set(id, (linkedCounts.get(id) ?? 0) + 1);
+      total.set(id, (total.get(id) ?? 0) + 1);
+      const at = chapter.uploadedAt ?? 0;
+      if (at > (lastUpdated.get(id) ?? 0)) lastUpdated.set(id, at);
+      if (!chapter.read && !read.has(chapter.id)) unread.set(id, (unread.get(id) ?? 0) + 1);
+    }
+    return { total, unread, lastUpdated, linkedCounts, linked };
+  }
+
+  // This cache belongs to one open library. Privacy and pins are applied live by the view.
+  private recentCache?: ReturnType<LibraryStore["readRecentTitles"]>;
+  recentTitles() {
+    if (!this.recentCache) {
+      const work = this.readRecentTitles();
+      this.recentCache = work;
+      void work.catch(() => { if (this.recentCache === work) this.recentCache = undefined; });
+    }
+    return this.recentCache;
+  }
+
+  private async readRecentTitles() {
+    const newest = new Map<string, HistoryRow>();
+    const rows = this.db.historyCandidates ? await this.db.historyCandidates() : await this.db.all<HistoryRow>("history");
+    for (const row of rows) {
+      const old = newest.get(row.seriesId);
+      if (!old || old.at < row.at || (old.at === row.at && old.chapterId < row.chapterId)) newest.set(row.seriesId, row);
+    }
+    const history = [...newest.values()].sort((a, b) => b.at - a.at).slice(0, 200);
+    const ids = history.map(row => row.seriesId);
+    const chapters = history.map(row => row.chapterId);
+    const [series, positions, chapterRows, mappings, progress] = await Promise.all([
+      this.keyed<Series>("series", ids), this.keyed<PositionRow>("position", ids),
+      this.chaptersById(chapters), this.keyed<SourceMappingRow>("mappings", ids),
+      this.keyed<ProgressRow>("progress", chapters),
+    ]);
+    const saved = new Set(series.map(row => row.id));
+    const missing = ids.filter(id => !saved.has(id));
+    for (const row of await this.keyed<KnownSeriesRow>("knownSeries", missing)) {
+      if (row.imported) series.push(row.imported);
+    }
+    return { history, series, positions, chapterRows, mappings, progress, count: newest.size };
+  }
+
+  /** Only accept storage-shaped rows, after stripping sync metadata in applyDocument. */
+  async restoreBatch(
+    table: "series" | "knownSeries" | "chapters" | "position" | "mappings" | "sessions",
+    rows: Record<string, unknown>[],
+  ) {
+    if (!rows.length) return;
+    if (this.db.putMany) await this.db.putMany(table, rows);
+    else for (const row of rows) await this.db.put(table, row);
+    this.recentCache = undefined;
+    if (table === "chapters") this.countsCache = undefined;
+  }
+
+  async restoreProgress(rows: ProgressRow[]) {
+    if (!this.db.putMany) {
+      for (const row of rows) await this.setProgress(row.chapterId, row.page, row.total, row.at);
+      return;
+    }
+    const previous = await this.keyed<ProgressRow>("progress", rows.map(row => row.chapterId));
+    const completed = new Set(previous.filter(row => row.completed).map(row => row.chapterId));
+    await this.db.putMany("progress", rows.map(({ chapterId, page, total, at }) => {
+      if (total > 0 && page >= total - 1) completed.add(chapterId);
+      return { chapterId, page, total, at, completed: completed.has(chapterId) };
+    }));
+    this.recentCache = undefined;
+  }
+
+  async restoreHistory(rows: HistoryRow[]) {
+    if (this.db.putMany) await this.db.putMany("history", rows.map(({ seriesId, chapterId, at }) => ({ seriesId, chapterId, at })));
+    else for (const row of rows) await this.recordHistory(row.seriesId, row.chapterId, row.at);
+    this.recentCache = undefined;
   }
 
   async addSeries(series: Series): Promise<void> {
     await this.db.put("series", { ...series, addedAt: Date.now() });
+    this.recentCache = undefined;
   }
 
   async removeSeries(seriesId: string): Promise<void> {
     await this.db.remove("series", seriesId);
+    this.recentCache = undefined;
   }
 
   async listSeries(): Promise<Series[]> {
@@ -272,11 +445,17 @@ export class LibraryStore {
     const row = await this.db.get<Series & { addedAt?: number }>("series", seriesId);
     if (row === undefined) return false;
     await this.db.put("series", { ...row, cover });
+    this.recentCache = undefined;
     return true;
   }
 
   async putChapters(seriesId: string, chapters: Chapter[]): Promise<void> {
-    for (const chapter of chapters) await this.db.put("chapters", { ...chapter, seriesId } as unknown as Record<string, unknown>);
+    if (this.db.putMany) {
+      await this.db.putMany("chapters", chapters.map(chapter => ({ ...chapter, seriesId })));
+    } else {
+      for (const chapter of chapters) await this.db.put("chapters", { ...chapter, seriesId });
+    }
+    this.recentCache = this.countsCache = undefined;
   }
 
   async listChapters(seriesId: string): Promise<Chapter[]> {
@@ -347,6 +526,7 @@ export class LibraryStore {
     const completed = previous?.completed === true || (total > 0 && page >= total - 1);
     const row: ProgressRow = { chapterId, page, total, at, completed };
     await this.db.put("progress", row as unknown as Record<string, unknown>);
+    this.recentCache = undefined;
   }
 
   /**
@@ -389,8 +569,16 @@ export class LibraryStore {
     return row?.value;
   }
 
+  /** Restore preferences and read marks without sending historical reads to trackers. */
+  async restorePrefs(rows: { key: string; value: unknown }[]): Promise<void> {
+    if (this.db.putMany) await this.db.putMany("prefs", rows);
+    else for (const row of rows) await this.setPref(row.key, row.value);
+    this.countsCache = undefined;
+  }
+
   async setPref<T>(key: string, value: T): Promise<void> {
     await this.db.put("prefs", { key, value });
+    if (key.startsWith("read:") || key.startsWith("mihonDownload:")) this.countsCache = undefined;
   }
 
   /**
@@ -402,6 +590,7 @@ export class LibraryStore {
    */
   async removePref(key: string): Promise<void> {
     await this.db.remove("prefs", key);
+    if (key.startsWith("read:") || key.startsWith("mihonDownload:")) this.countsCache = undefined;
   }
 
   // ---- extensions: the APKs this device installed --------------------------
@@ -428,6 +617,7 @@ export class LibraryStore {
     // remembered one.
     const cover = row.cover ?? existing?.cover;
     const merged: KnownSeriesRow = {
+      ...(existing?.imported ? { imported: existing.imported } : {}),
       id: row.id,
       title: existing?.title ?? row.title,
       ...(cover === undefined || cover === "" ? {} : { cover }),
@@ -506,6 +696,7 @@ export class LibraryStore {
 
   async recordHistory(seriesId: string, chapterId: string, at = Date.now()): Promise<void> {
     await this.db.put("history", { chapterId, seriesId, at } as unknown as Record<string, unknown>);
+    this.recentCache = undefined;
   }
 
   /** Newest first, one row per chapter — reopening a chapter moves it up, never duplicates. */
@@ -528,6 +719,7 @@ export class LibraryStore {
   /** Where the reader was in a series. One row per series, so it is a lookup, not a scan. */
   async setPosition(seriesId: string, chapterId: string, page: number, at = Date.now()): Promise<void> {
     await this.db.put("position", { seriesId, chapterId, page, at } as unknown as Record<string, unknown>);
+    this.recentCache = undefined;
   }
 
   async getPosition(seriesId: string): Promise<PositionRow | undefined> {
@@ -542,6 +734,7 @@ export class LibraryStore {
    */
   async removePosition(seriesId: string): Promise<void> {
     await this.db.remove("position", seriesId);
+    this.recentCache = undefined;
   }
 
   async listPositions(): Promise<PositionRow[]> {
@@ -555,6 +748,7 @@ export class LibraryStore {
    */
   async putMapping(mapping: SourceMappingRow): Promise<void> {
     await this.db.put("mappings", { ...mapping } as unknown as Record<string, unknown>);
+    this.recentCache = undefined;
   }
 
   async getMapping(seriesId: string): Promise<SourceMappingRow | undefined> {
@@ -576,19 +770,24 @@ export class LibraryStore {
   /** Write a progress row verbatim, including `completed` and `at` from where it came. */
   async putProgress(row: ProgressRow): Promise<void> {
     await this.db.put("progress", { ...row } as unknown as Record<string, unknown>);
+    this.recentCache = undefined;
   }
 
   async removeProgress(chapterId: string): Promise<void> {
     await this.db.remove("progress", chapterId);
+    this.recentCache = undefined;
   }
 
   /** Remove one history row. Not a deletion the user made, so it writes no tombstone. */
   async removeHistory(chapterId: string): Promise<void> {
     await this.db.remove("history", chapterId);
+    this.recentCache = undefined;
   }
 
   async removeChapter(chapterId: string): Promise<void> {
     await this.db.remove("chapters", chapterId);
+    this.countsCache = undefined;
+    this.recentCache = undefined;
   }
 
   /** Patch the stored series row without restamping `addedAt` — a migration is not a re-add. */
@@ -596,6 +795,7 @@ export class LibraryStore {
     const row = await this.db.get<Record<string, unknown>>("series", seriesId);
     if (row === undefined) return;
     await this.db.put("series", { ...row, ...patch, id: seriesId });
+    this.recentCache = undefined;
   }
 
   /**
@@ -973,20 +1173,21 @@ export class LibraryStore {
    * leaves a tombstone, so a sync merge cannot bring it back from another device.
    */
   /** User deletion of selected chapter logs; bookmarks and read marks are deliberately untouched. */
-  async removeHistoryEntries(chapterIds: readonly string[]): Promise<{ sessions: number; history: number }> {
+  async removeHistoryEntries(chapterIds: readonly string[], titles: ReadonlySet<string> = new Set()): Promise<{ sessions: number; history: number }> {
     const ids = new Set(chapterIds);
     const at = Date.now();
     let sessions = 0;
     let history = 0;
     for (const row of await this.db.all<SessionRow>("sessions")) {
-      if (!ids.has(row.chapterId)) continue;
+      if (!ids.has(row.chapterId) && !titles.has(row.seriesId)) continue;
       await this.db.remove("sessions", row.id);
       await this.recordTombstone("session", row.id, at);
       sessions += 1;
     }
     for (const row of await this.db.all<HistoryRow>("history")) {
-      if (!ids.has(row.chapterId)) continue;
+      if (!ids.has(row.chapterId) && !titles.has(row.seriesId)) continue;
       await this.db.remove("history", row.chapterId);
+      this.recentCache = undefined;
       await this.recordTombstone("history", row.chapterId, at);
       history += 1;
     }
@@ -1008,6 +1209,7 @@ export class LibraryStore {
     for (const row of await this.db.all<HistoryRow>("history")) {
       if (!inRange(row.at)) continue;
       await this.db.remove("history", row.chapterId);
+      this.recentCache = undefined;
       await this.recordTombstone("history", row.chapterId, at);
       history += 1;
     }
@@ -1069,6 +1271,7 @@ export class LibraryStore {
     const row = await this.db.get<Series & { addedAt?: number }>("series", seriesId);
     if (row === undefined) throw new Error(`not in the library: ${seriesId}`);
     await this.db.put("series", { ...row, categoryIds });
+    this.recentCache = undefined;
   }
 
   /**

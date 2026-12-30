@@ -14,6 +14,7 @@
  *   as an empty library — the plan says not to persist it, and it does not.
  */
 import type { SearchScope } from "../lib/library/search";
+import type { LibraryStore } from "../lib/db/store";
 
 export interface LibraryMemory {
   /** The collection the rail points at; `null` is the whole library. */
@@ -29,6 +30,11 @@ export interface LibraryMemory {
    * owner was looking at.
    */
   mounted: boolean;
+  /**
+   * The collection whose stored view is currently applied to `settings`. A route change to the same
+   * collection keeps it; a different collection reads its own row once, and a relaunch starts null.
+   */
+  viewKey: string | null;
 }
 
 export const libraryMemory = $state<LibraryMemory>({
@@ -38,4 +44,64 @@ export const libraryMemory = $state<LibraryMemory>({
   scope: "category",
   scroll: 0,
   mounted: false,
+  viewKey: null,
+});
+
+export interface LibraryCountsView {
+  unread: Map<string, number>;
+  total: Map<string, number>;
+  lastRead: Map<string, number>;
+  status: Map<string, string>;
+  lastUpdated: Map<string, number>;
+  /** Series bound to a tracker. A tracker row is not a source mapping — it is a list entry. */
+  tracked: Set<string>;
+}
+
+export interface ContinuingRow {
+  seriesId: string;
+  chapterId: string;
+  page: number;
+  title: string;
+  cover?: string;
+  chapterName: string;
+}
+
+/**
+ * The shelf's loaded data, kept beside the module memory.
+ *
+ * `counts`, mappings, file sizes, linked chapters and Continue Reading are read from the database
+ * when the Library opens. A route change destroys the view; keeping the answer here lets coming back
+ * paint the loaded shelf immediately. `revision` is the store's `screenRevision()` at the moment the
+ * data was read: if any row the shelf displays was written since (a read mark, a saved title, a new
+ * download), the next mount shows this copy at once and refreshes it in the background.
+ */
+export interface LibraryScreenCache {
+  store: LibraryStore | null;
+  revision: number;
+  loaded: boolean;
+  counts: LibraryCountsView;
+  mappedSource: Map<string, { provider: string; sourceId: string }>;
+  bookSizes: Map<string, number>;
+  linkedCounts: Map<string, number>;
+  linkedChapters: Set<string>;
+  continuing: ContinuingRow[];
+}
+
+export const libraryCache = $state<LibraryScreenCache>({
+  store: null,
+  revision: -1,
+  loaded: false,
+  counts: {
+    unread: new Map(),
+    total: new Map(),
+    lastRead: new Map(),
+    status: new Map(),
+    lastUpdated: new Map(),
+    tracked: new Set(),
+  },
+  mappedSource: new Map(),
+  bookSizes: new Map(),
+  linkedCounts: new Map(),
+  linkedChapters: new Set(),
+  continuing: [],
 });

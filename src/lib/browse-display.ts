@@ -31,3 +31,19 @@ export function knownSize(bytes: unknown): string | null {
   if (bytes < 1024 ** 3) return `${(bytes / 1024 ** 2).toFixed(1)} MiB`;
   return `${(bytes / 1024 ** 3).toFixed(2)} GiB`;
 }
+
+export type GridTitle = "below" | "overlay" | "hidden";
+export const MAX_COLUMNS = 12;
+
+/** Zero keeps the automatic cover sizing used by existing libraries. */
+export function columnsFor(value: unknown): number {
+  return typeof value === "number" && Number.isInteger(value) && value >= 1 && value <= MAX_COLUMNS ? value : 0;
+}
+
+/** A narrower pane can temporarily fit fewer tiles than the preferred count. */
+export function fittedColumns(mode: BrowseMode, preferred: number, width: number): number {
+  if (mode === "row" || !preferred || width <= 0) return 0;
+  const minimum = mode === "card" ? 128 : 64;
+  const gap = 8;
+  return Math.min(preferred, Math.max(1, Math.floor((width + gap) / (minimum + gap))));
+}

@@ -2,32 +2,16 @@ import { go, pathTo } from "../lib/nav";
 import { settings } from "./settings.svelte";
 import { library } from "./library.svelte";
 
-/**
- * The chapter being read inside the library, when the library has a pane for it.
- *
- * Reading used to be a screen: `#/read/…` unmounted the shelf, put the reader on the whole
- * screen and gave it a back door. In two panes the shelf is a pane of its own, so a chapter is a
- * pane too — the shelf keeps its place, its scroll and its filters, and closing the chapter puts
- * them back exactly as they were.
- *
- * `null` is "no chapter open", not "nothing remembered": the last chapter stays here while the
- * pane is shut, so reopening it costs one tap rather than a walk back through the series.
- */
+/** Only a mounted view with a reader slot can accept a chapter. */
 class ReaderPane {
   open = $state<{ seriesId: string; chapterId: string } | null>(null);
 
   /** True when the library is laid out with panes at all. */
   get available(): boolean {
-    return settings.libraryPane === "split" || settings.libraryPane === "three";
+    return settings.libraryPane !== "single";
   }
 
-  /**
-   * How many screens are drawing the pane right now.
-   *
-   * `available` is the preference. Browse and Source use the same grid and the same resume tap but
-   * draw no pane at all, and a narrow window degrades a split Library to one column — in both, a
-   * chapter written into the pane had nowhere to appear and the tap did nothing.
-   */
+  /** Stop displaying a chapter when its last host leaves the screen. */
   private drawn = 0;
 
   get drawnNow(): boolean {
@@ -42,6 +26,7 @@ class ReaderPane {
       if (!attached) return;
       attached = false;
       this.drawn -= 1;
+      if (this.drawn === 0) this.close();
     };
   }
 

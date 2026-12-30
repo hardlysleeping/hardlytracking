@@ -1,197 +1,261 @@
 <script lang="ts">
   import { describeSaved, saveFile } from "../lib/files/save";
-  /**
-   * Backup & restore: one file out, one file in. Free, always.
-   *
-   * The file is the same document sync uses, so a backup is not a second format that can drift.
-   * Export writes the whole library; import applies what the file carries and leaves everything
-   * else alone — an import is "bring this in", not "make this device match that one".
-   *
-   * Import is two steps on purpose. Choosing a file only *reads* it: the screen then says what the
-   * file holds and which sources are missing before a single row is written, because a restore is
-   * the one button where being wrong costs a library. The second step applies, and reports how many
-   * series can actually open — a series whose extension is not installed is imported as a row, and
-   * is never described as readable.
-   */
   import { library } from "../state/library.svelte";
   import { categories } from "../state/categories.svelte";
   import { documentFromStore } from "../lib/sync/from-store";
   import { deviceId } from "../lib/sync/device";
-  import type { SyncDocument } from "../lib/sync/document";
+  import { backup, processBackup } from "../state/backup.svelte";
   import { applyDocument } from "../lib/sync/apply";
-  import { outcomeSentence, plural, summarizeImport, type ImportSummary } from "../lib/backup/report";
-  import { readBackupFile } from "../lib/backup/read";
-  import { canReadDownloadsFolder } from "../lib/files/mihon-downloads";
-  import { EXPORT_FORMATS, exportDocument, type ExportKind } from "../lib/backup/export";
-  import { RepositoryError } from "../lib/extensions/repository";
+  import { outcomeSentence, plural, summarizeImport, repoKey } from "../lib/backup/report";
+  import { planExtensionInstalls, type RepoCatalog, type PlannedExtension } from "../lib/backup/restore-plan";
+  import { canReadDownloadsFolder, latestFolderBackup, pickDownloadsFolder, savedDownloadsFolder } from "../lib/files/mihon-downloads";
+  import { EXPORT_FORMATS, type ExportKind } from "../lib/backup/export";
+  import { RepositoryError, isMissingIndex } from "../lib/extensions/repository";
   import { go } from "../lib/nav";
 
-  let busy = $state<string | null>(null);
-  let error = $state<string | null>(null);
-  let notice = $state<string | null>(null);
-  let filePicker: HTMLInputElement;
+  let filePicker = $state<HTMLInputElement>();
   let canLinkMihon = $state(false);
+  let savedFolder = $state<string | null>(null);
+  const pending = $derived(backup.pending);
+  const applied = $derived(backup.applied);
+  const disabled = $derived(!!backup.busy || backup.addingRepos || !library.ready);
   $effect(() => {
-    void canReadDownloadsFolder().then((available) => { canLinkMihon = available; });
+    void canReadDownloadsFolder().then(async available => {
+      canLinkMihon = available;
+      if (available) savedFolder = (await savedDownloadsFolder())?.name ?? null;
+    });
   });
 
-  /**
-   * A file that has been read and not yet applied — the whole two-step confirm lives in this.
-   *
-   * `label` is what the file turned out to be ("Mihon backup (.tachibk, gzipped)"), and `warnings`
-   * are the things the reader would want to know before pressing import: settings that were
-   * ignored, entries that were skipped. Neither changes what is written; they exist so nothing
-   * about the file is a surprise afterwards.
-   */
-  let pending = $state<{
-    doc: SyncDocument;
-    summary: ImportSummary;
-    name: string;
-    label: string;
-    warnings: string[];
-    mihon: boolean;
-  } | null>(null);
-  /** The report that stays on screen after an import, so a missing source is still visible. */
-  let applied = $state<{ doc: SyncDocument; summary: ImportSummary; message: string; mihon: boolean } | null>(null);
-  let addingRepos = $state(false);
-
-  /**
-   * Write the library out in one of the formats the app can produce.
-   *
-   * Every format goes through `exportDocument`, which maps rows and returns bytes — the button only
-   * saves the file. A format this build does not write is not offered as a button at all; it says
-   * why, in the same card, because "Export" that produces a file another app refuses is worse than
-   * a sentence explaining what is missing.
-   */
-  async function exportBackup(kind: ExportKind): Promise<void> {
-    const store = library.profile?.store;
-    if (store === undefined) return;
-    busy = "Building the file…";
-    error = null;
-    notice = null;
-    try {
+  function exportBackup(kind: ExportKind) {
+    return backup.run("Collecting library…", async () => {
+      const store = library.profile!.store;
       const device = await deviceId(store);
-      const doc = $state.snapshot(await documentFromStore(store, { device })) as SyncDocument;
-      const file = await exportDocument(doc, kind, { device });
-      // Where the file can actually land depends on the shell: a WebView has no downloads at all,
-      // so the blob-and-anchor this used to do reported success with nothing written.
+      const doc = await documentFromStore(store, {
+        device, onProgress: (done, total) => backup.stage("Collecting series", done, total),
+      });
+      backup.stage("Building backup…");
+      const file = await processBackup({ doc, kind, device });
+      backup.stage("Saving backup…");
+      // Native Documents writes replace an existing file of the same name.
+      file.filename = file.filename.replace(/(\.[^.]+)$/, `-${new Date().toISOString().slice(11, 19).replaceAll(":", "")}$1`);
       const saved = await saveFile(file.filename, file.bytes, file.mime);
-      notice = `${describeSaved(saved)} ${plural(doc.series.length, "series", "series")}, ${plural(doc.chapters.length, "chapter")}, ${plural(doc.categories.length, "category", "categories")}, ${plural(doc.sessions.length, "session")}.`;
-    } catch (e) {
-      error = e instanceof Error ? e.message : String(e);
-    } finally {
-      busy = null;
-    }
+      const skipped = file.skippedSeries ?? 0;
+      backup.notice = `${describeSaved(saved)} ${doc.series.length - skipped} series exported.` +
+        (skipped ? ` Skipped ${skipped} without a Mihon source. Use HardlyTracking JSON for the full library.` : "");
+    });
   }
 
-  /**
-   * Step one: read the file and describe it. Nothing is written here.
-   *
-   * The file is not assumed to be ours: `readBackupFile` sniffs it and answers with a document
-   * whichever format it is, so a Mihon `.tachibk` arrives at the same confirm step a HardlyTracking
-   * backup does. The device id is stamped on rows that came from an app that has no such concept.
-   */
-  async function chooseFile(event: Event): Promise<void> {
+  async function preview(name: string, bytes: Uint8Array, folderPath?: string) {
+    const store = library.profile!.store;
+    backup.stage("Checking backup…");
+    const read = await processBackup({ bytes, device: await deviceId(store) });
+    const summary = summarizeImport(read.doc, await store.listExtensions(), await store.listRepos());
+    backup.applied = null;
+    backup.pending = { doc: read.doc, summary, name, label: read.label, warnings: read.warnings, mihon: read.kind === "mihon", folderPath };
+  }
+
+  function chooseFile(event: Event) {
     const input = event.currentTarget as HTMLInputElement;
     const file = input.files?.[0];
     input.value = "";
-    const store = library.profile?.store;
-    if (file === undefined || store === undefined) return;
-    busy = "Reading the file…";
-    error = null;
-    notice = null;
-    applied = null;
-    pending = null;
-    try {
-      const device = await deviceId(store);
-      const read = await readBackupFile(new Uint8Array(await file.arrayBuffer()), { device });
-      const summary = summarizeImport(read.doc, await store.listExtensions(), await store.listRepos());
-      pending = { doc: read.doc, summary, name: file.name, label: read.label, warnings: read.warnings, mihon: read.kind === "mihon" };
-    } catch (e) {
-      // A bad file is a plain sentence: which rule it broke, or which app made it.
-      error = e instanceof Error ? e.message : String(e);
-    } finally {
-      busy = null;
-    }
+    if (file) void backup.run("Reading backup…", async () => preview(file.name, new Uint8Array(await file.arrayBuffer())));
   }
 
-  /** Step two: apply, then say what actually happened. */
-  async function applyPending(): Promise<void> {
-    const store = library.profile?.store;
-    const chosen = pending;
-    if (store === undefined || chosen === null) return;
-    busy = "Writing the file into this device…";
-    error = null;
-    try {
-      // `pending` lives in `$state`, so its rows are Svelte proxies. IndexedDB's structured clone
-      // refuses a proxy with `DataCloneError: [object Array] could not be cloned` — at the write,
-      // with no error on the row that caused it. Snapshot first: what the store writes must be
-      // plain objects.
-      const doc = $state.snapshot(chosen.doc) as SyncDocument;
-      const result = await applyDocument(store, doc);
-      // The reattach answer is recomputed against what is installed *now* — adding a repository in
-      // the confirm step does not install anything, but the answer must never be stale.
-      const summary = summarizeImport(doc, await store.listExtensions(), await store.listRepos());
+  async function linkDownloads(path: string) {
+    backup.stage("Scanning downloads…");
+    const outcome = await library.importDownloadsFolder(false, ({ done, total }) =>
+      backup.stage("Linking downloads", done, total), path);
+    if (!outcome) throw new Error("Choose the downloads folder again.");
+    const { result, folder } = outcome;
+    const message = result.chapters ? `${plural(result.chapters, "chapter")} linked from ${folder}.`
+      : result.skipped.length ? "Downloads already linked." : "No readable downloads found in this folder.";
+    backup.notice = [backup.notice, message].filter(Boolean).join(" ");
+    if (result.errors.length) backup.error = `${result.errors.length} folders need attention. ${result.errors.slice(0, 3).join(" · ")}`;
+  }
+
+  function chooseFolder(reuse: boolean, downloadsOnly = false) {
+    return backup.run("Looking for backups…", async () => {
+      const folder = reuse ? await savedDownloadsFolder() : await pickDownloadsFolder();
+      if (!folder) {
+        if (reuse) throw new Error("Folder access expired. Choose the folder again.");
+        return;
+      }
+      savedFolder = folder.name;
+      const file = downloadsOnly ? null : await latestFolderBackup(folder.path);
+      if (file) await preview(file.name, file.bytes, folder.path);
+      else await linkDownloads(folder.path);
+    });
+  }
+
+  function messageOf(cause: unknown): string {
+    return cause instanceof Error ? cause.message : String(cause);
+  }
+
+  function repoFailureText(url: string, cause: unknown): string {
+    return cause instanceof RepositoryError && cause.tried.length > 0
+      ? `${url} — ${cause.message} (tried ${cause.tried.join(", ")})`
+      : `${url} — ${messageOf(cause)}`;
+  }
+
+  function applyPending() {
+    const chosen = backup.pending;
+    if (!chosen) return;
+    return backup.run("Starting restore…", async () => {
+      const store = library.profile!.store;
+      const { doc, ...report } = chosen;
+      // Read this before the apply writes the backup's repository rows: only repositories this
+      // device did not already have need their index fetched now.
+      const before = summarizeImport(doc, await store.listExtensions(), await store.listRepos());
+      let result;
+      try {
+        result = await applyDocument(store, doc, backup.stage);
+      } catch (cause) {
+        await library.refreshLibrary();
+        throw new Error(`Restore interrupted. Some items may already be saved. ${messageOf(cause)}`);
+      }
+      backup.pending = null;
+      library.historyClearedAt = Date.now();
+      const failures: string[] = [];
+      const repoFailureUrls: string[] = [];
+      const catalogs: RepoCatalog[] = [];
+      const handledRepoKeys = new Set<string>();
+      const urlsToAdd = before.reposNotInstalled;
+      let reposAdded = 0;
+
+      for (let index = 0; index < urlsToAdd.length; index += 1) {
+        const url = urlsToAdd[index];
+        if (url === undefined) continue;
+        backup.stage("Adding repositories", index, urlsToAdd.length);
+        try {
+          const repository = await library.addRepository(url);
+          reposAdded += 1;
+          handledRepoKeys.add(repoKey(url));
+          handledRepoKeys.add(repoKey(repository.url));
+          catalogs.push({ repoUrl: repository.url, entries: repository.extensions });
+        } catch (cause) {
+          repoFailureUrls.push(url);
+          handledRepoKeys.add(repoKey(url));
+          failures.push(repoFailureText(url, cause));
+        }
+      }
+      if (urlsToAdd.length > 0) backup.stage("Adding repositories", urlsToAdd.length, urlsToAdd.length);
+
+      // Install only the extensions the restored series actually need, from repositories that are
+      // already on this device or were just added. Switched-off extensions are left for the switch.
+      const missingNow = summarizeImport(doc, await store.listExtensions(), await store.listRepos()).missingSources;
+      let installs: PlannedExtension[] = [];
+      if (missingNow.some((source) => source.disabled !== true)) {
+        backup.stage("Finding extensions in repositories…");
+        let plan = planExtensionInstalls(missingNow, catalogs);
+        for (const row of await store.listRepos()) {
+          if (plan.unmatched.length === 0) break;
+          const key = repoKey(row.url);
+          if (key === "" || handledRepoKeys.has(key)) continue;
+          handledRepoKeys.add(key);
+          try {
+            const entries = await library.repoEntries(row.url);
+            catalogs.push({ repoUrl: row.url, entries });
+          } catch (cause) {
+            // A pinned repository that has never been published is a state, not a fault.
+            if (!(row.pinned === true && isMissingIndex(cause))) {
+              failures.push(`Repository ${row.url} could not be read — ${messageOf(cause)}`);
+            }
+            continue;
+          }
+          plan = planExtensionInstalls(missingNow, catalogs);
+        }
+        installs = plan.installs;
+      }
+
+      const installedNames: string[] = [];
+      for (let index = 0; index < installs.length; index += 1) {
+        const planned = installs[index];
+        if (planned === undefined) continue;
+        const { entry, repoUrl } = planned;
+        backup.stage("Installing extensions", index, installs.length);
+        try {
+          const installed = await library.installEntry(entry, repoUrl);
+          installedNames.push(installed.name ?? entry.name);
+        } catch (cause) {
+          failures.push(`${entry.name} — ${messageOf(cause)}`);
+        }
+      }
+      if (installs.length > 0) backup.stage("Installing extensions", installs.length, installs.length);
+
+      backup.stage("Refreshing library…");
+      const checked = summarizeImport(doc, await store.listExtensions(), await store.listRepos());
+      // applyDocument writes every repository row, even one whose index could not be fetched; keep
+      // the failed ones visible so the reader can retry them instead of trusting a dead row.
+      const summary = repoFailureUrls.length > 0 ? { ...checked, reposNotInstalled: repoFailureUrls } : checked;
+      backup.applied = { ...report, summary, message: outcomeSentence(summary, result) };
+
+      const parts = [`Restore complete. ${result.series} series and ${plural(result.chapters, "chapter")} restored.`];
+      if (urlsToAdd.length > 0) {
+        parts.push(reposAdded > 0 ? `Added ${plural(reposAdded, "repository", "repositories")}.` : "No repositories could be added.");
+      }
+      if (installedNames.length > 0) parts.push(`Installed ${plural(installedNames.length, "extension")}: ${installedNames.join(", ")}.`);
+      if (installs.length > installedNames.length) {
+        parts.push(`Could not install ${plural(installs.length - installedNames.length, "extension")}.`);
+      }
+      if (doc.series.length > 0) {
+        parts.push(
+          summary.missingSources.length > 0
+            ? `${plural(summary.missingSources.length, "source")} still ${summary.missingSources.length === 1 ? "needs" : "need"} attention.`
+            : "All restored sources are ready.",
+        );
+      }
+      backup.notice = parts.join(" ");
+      if (failures.length > 0) backup.error = failures.join(" · ");
+
       await library.refreshLibrary();
       await library.reloadRepositories();
       await categories.load(store);
-      applied = { doc, summary, message: outcomeSentence(summary, result), mihon: chosen.mihon };
-      notice = `${chosen.name} — ${plural(result.series, "series", "series")}, ${plural(result.chapters, "chapter")}, ${plural(result.progress, "progress row")}, ${plural(result.positions, "resume position")}, ${plural(result.read, "read mark")}.`;
-      pending = null;
-    } catch (e) {
-      error = e instanceof Error ? e.message : String(e);
-    } finally {
-      busy = null;
-    }
+      if (chosen.folderPath) await linkDownloads(chosen.folderPath);
+    });
   }
 
-  async function linkMihonFolder(): Promise<void> {
-    busy = "Reading Mihon downloads…";
-    error = null;
-    try {
-      const outcome = await library.importDownloadsFolder(true);
-      if (outcome === null) return;
-      const { result, folder } = outcome;
-      notice = result.chapters > 0
-        ? `${plural(result.chapters, "chapter")} linked from ${folder}.`
-        : `No new chapters to link in ${folder}.`;
-      if (result.errors.length > 0) error = result.errors.join(" · ");
-    } catch (e) {
-      error = e instanceof Error ? e.message : String(e);
-    } finally {
-      busy = null;
-    }
-  }
-
-  /**
-   * Add the repositories the file names, through the same path Extensions uses (`addRepository`),
-   * so a URL is normalised, indexed and remembered exactly as if it had been pasted there.
-   */
   async function addRepositories(): Promise<void> {
     const store = library.profile?.store;
-    const chosen = pending ?? applied;
+    const chosen = backup.pending ?? backup.applied;
     if (store === undefined || chosen === null) return;
     const urls = chosen.summary.reposNotInstalled;
-    addingRepos = true;
-    error = null;
+    const addingBeforeRestore = backup.pending !== null;
+    backup.addingRepos = true;
+    backup.error = null;
     const failures: string[] = [];
+    const failedKeys = new Set<string>();
+    const addedKeys = new Set<string>();
     let added = 0;
     try {
       for (const url of urls) {
+        const key = repoKey(url);
         try {
           await library.addRepository(url);
           added += 1;
+          addedKeys.add(key);
         } catch (e) {
-          failures.push(e instanceof RepositoryError && e.tried.length > 0 ? `${url} — ${e.message} (tried ${e.tried.join(", ")})` : `${url} — ${e instanceof Error ? e.message : String(e)}`);
+          failedKeys.add(key);
+          failures.push(repoFailureText(url, e));
         }
       }
-      const summary = summarizeImport(chosen.doc, await store.listExtensions(), await store.listRepos());
-      if (pending !== null) pending = { ...pending, summary };
-      if (applied !== null) applied = { ...applied, summary };
-      notice = `${added} ${added === 1 ? "repository" : "repositories"} added. Install the extensions you need from Extensions, then the series that need them will open.`;
-      if (failures.length > 0) error = failures.join(" · ");
+      const installed = new Set((await store.listRepos()).map(row => repoKey(row.url)));
+      const remaining = urls.filter(url => {
+        const key = repoKey(url);
+        if (failedKeys.has(key)) return true;
+        if (addedKeys.has(key)) return false;
+        return !installed.has(key);
+      });
+      const summary = { ...chosen.summary, reposNotInstalled: remaining };
+      if (backup.pending) backup.pending = { ...backup.pending, summary };
+      if (backup.applied) backup.applied = { ...backup.applied, summary };
+      backup.notice = added > 0
+        ? `${added} ${added === 1 ? "repository" : "repositories"} added.${addingBeforeRestore ? " Restoring will install the extensions your series need." : " Any missing sources can now be installed from Extensions."}`
+        : "No repositories added.";
+      if (failures.length > 0) backup.error = failures.join(" · ");
+    } catch (cause) {
+      backup.error = messageOf(cause);
     } finally {
-      addingRepos = false;
+      backup.addingRepos = false;
     }
   }
 </script>
@@ -204,47 +268,35 @@
     <h1>Backup &amp; restore</h1>
   </header>
 
-  {#if error}<p class="banner">{error}</p>{/if}
-  {#if notice}<p class="note">{notice}</p>{/if}
-  {#if busy}<p class="empty">{busy}</p>{/if}
+  {#if backup.error}<p class="banner" role="alert">{backup.error}</p>{/if}
+  {#if backup.notice}<p class="note selectable" role="status">{backup.notice}</p>{/if}
+  {#if backup.busy}
+    <div class="activity" role="status">
+      <strong>{backup.busy}</strong>
+      {#if backup.counts}
+        <span>{backup.counts.done.toLocaleString()} / {backup.counts.total.toLocaleString()}</span>
+      {/if}
+      <progress class="progress" aria-label={backup.busy} value={backup.counts?.done} max={backup.counts?.total ?? 1}></progress>
+      <p class="sub">You can browse while this runs. Keep the app open.</p>
+    </div>
+  {/if}
 
   <div class="cards">
     <section class="card">
-      <h2>Export</h2>
-      <p class="sub">Write this device's library out as a file. No pages, no APKs, no credentials — only what the app knows.</p>
-      <ul class="formats">
-        {#each EXPORT_FORMATS as format (format.kind)}
-          <li>
-            <div class="fmt">
-              <strong>{format.label}</strong>
-              {#if format.ready}
-                <span class="sub">{format.detail}</span>
-              {:else}
-                <span class="sub">{format.why}</span>
-              {/if}
-            </div>
-            {#if format.ready}
-              <button class="btn" disabled={busy !== null} onclick={() => void exportBackup(format.kind)}>
-                {format.buttonLabel}
-              </button>
-            {:else}
-              <span class="chip static">Not yet</span>
-            {/if}
-          </li>
-        {/each}
-      </ul>
-    </section>
-
-    <section class="card">
-      <h2>Import</h2>
-      <p class="sub">Read a backup and see what it holds before anything is written. Existing rows are overwritten by the file; nothing is deleted. A Mihon/Tachiyomi/Komikku <span class="mono">.tachibk</span> works here too.</p>
-      {#if pending === null}
-        <input type="file" hidden bind:this={filePicker} onchange={(event) => void chooseFile(event)} />
-        <button class="btn" disabled={busy !== null} onclick={() => filePicker.click()}>Choose a backup file</button>
-      {/if}
-      {#if canLinkMihon && applied?.mihon}
-        <p class="sub">Choose Mihon’s storage folder or its <span class="mono">downloads</span> folder to read downloaded chapters in this library.</p>
-        <button class="btn" disabled={busy !== null} onclick={() => void linkMihonFolder()}>Link Mihon downloads…</button>
+      <h2>Restore</h2>
+      {#if !pending}
+        <p class="sub">Choose a HardlyTracking JSON or a Mihon, Komikku or Tachiyomi .tachibk file.</p>
+        <input type="file" hidden bind:this={filePicker} onchange={chooseFile} />
+        <button class="btn" {disabled} onclick={() => filePicker?.click()}>Choose a backup file</button>
+        {#if canLinkMihon}
+          <p class="sub">Choose your Mihon or Komikku folder to review the newest backup and link downloads in place. A folder without a backup links downloads only.</p>
+          <button class="btn" {disabled} onclick={() => chooseFolder(false)}>Choose Mihon or Komikku folder</button>
+          {#if savedFolder}
+            <button class="btn ghost" {disabled} onclick={() => chooseFolder(true)}>Latest backup in {savedFolder}</button>
+            <button class="btn ghost" {disabled} onclick={() => chooseFolder(true, true)}>Rescan downloads</button>
+          {/if}
+          <button class="btn ghost" {disabled} onclick={() => chooseFolder(false, true)}>Link downloads only</button>
+        {/if}
       {/if}
 
       {#if pending !== null}
@@ -266,9 +318,14 @@
             {#if pending.summary.progress > 0}<span class="chip static">{plural(pending.summary.progress, "progress row")}</span>{/if}
             {#if pending.summary.repos > 0}<span class="chip static">{plural(pending.summary.repos, "repository", "repositories")}</span>{/if}
           </div>
-          <p>{pending.summary.sentence}</p>
+          <p class="sub">Matching records will be overwritten. Other titles stay in your library.</p>
+          <div class="acts2">
+            <button class="btn" {disabled} onclick={applyPending}>{pending.folderPath ? "Restore & link downloads" : "Restore backup"}</button>
+            <button class="btn ghost" {disabled} onclick={() => backup.pending = null}>Cancel</button>
+          </div>
 
           {#if pending.summary.missingSources.length > 0}
+            <details><summary>{pending.summary.missingSources.length} sources need attention</summary>
             <ul class="sources">
               {#each pending.summary.missingSources as source (source.sourceId)}
                 <li>
@@ -279,7 +336,7 @@
                 </li>
               {/each}
             </ul>
-            <p class="sub">Those series will be imported, but they cannot open until the extension is installed and enabled. Nothing here is downloaded automatically.</p>
+            <p class="sub">Linked downloads work offline. Restoring will try to install missing sources automatically.</p></details>
           {/if}
 
           {#if pending.summary.reposNotInstalled.length > 0}
@@ -290,18 +347,13 @@
                   <li><span class="sub mono selectable">{url}</span></li>
                 {/each}
               </ul>
-              <button class="btn" disabled={addingRepos || busy !== null} onclick={() => void addRepositories()}>
-                {addingRepos ? "Adding…" : "Add these repositories"}
+              <p class="sub">Restoring adds these automatically and installs the extensions your series need.</p>
+              <button class="btn" {disabled} onclick={() => void addRepositories()}>
+                {backup.addingRepos ? "Adding…" : "Add these repositories"}
               </button>
             </div>
           {/if}
 
-          <span class="acts2">
-            <button class="chip" onclick={() => (pending = null)}>Cancel</button>
-            <button class="chip danger" disabled={busy !== null} onclick={() => void applyPending()}>
-              Import {pending.summary.series} series
-            </button>
-          </span>
         </div>
       {/if}
     </section>
@@ -310,8 +362,10 @@
   {#if applied !== null}
     <section class="note-block" aria-label="Import report">
       <h2>Last import</h2>
+      <button class="btn" onclick={() => go("/library")}>Open library</button>
       <p>{applied.message}</p>
       {#if applied.summary.missingSources.length > 0}
+        <details><summary>{applied.summary.missingSources.length} sources need attention for online reading</summary>
         <ul class="sources">
           {#each applied.summary.missingSources as source (source.sourceId)}
             <li>
@@ -319,20 +373,42 @@
               <span class="sub">{source.disabled ? "installed but switched off" : "not installed"} · {source.seriesCount} series need it</span>
             </li>
           {/each}
-        </ul>
+        </ul></details>
       {/if}
       {#if applied.summary.reposNotInstalled.length > 0}
-        <p class="sub">The file names {applied.summary.reposNotInstalled.length === 1 ? "a repository" : `${applied.summary.reposNotInstalled.length} repositories`} this device has not added.</p>
-        <button class="btn" disabled={addingRepos} onclick={() => void addRepositories()}>Add these repositories</button>
+        <p class="sub">These repositories could not be added yet:</p>
+        <ul class="sources">
+          {#each applied.summary.reposNotInstalled as url (url)}
+            <li><span class="sub mono selectable">{url}</span></li>
+          {/each}
+        </ul>
+        <button class="btn" {disabled} onclick={() => void addRepositories()}>Retry adding repositories</button>
       {/if}
     </section>
   {/if}
 
+  <section class="card">
+    <h2>Export</h2>
+    <ul class="formats">
+      {#each EXPORT_FORMATS.filter(format => format.ready) as format (format.kind)}
+        <li>
+          <div class="fmt">
+            <strong>{format.label}</strong>
+            <span class="sub">{format.detail}</span>
+          </div>
+          <button class="btn" disabled={disabled || !!pending} onclick={() => void exportBackup(format.kind)}>
+            {format.buttonLabel}
+          </button>
+        </li>
+      {/each}
+    </ul>
+  </section>
+
   <section class="note-block">
-    <h2>What is never in the file</h2>
+    <h2>What stays on this device</h2>
     <ul>
       <li>Manga pages and downloaded images — those stay on the device.</li>
-      <li>Extension APKs — a backup names the package and version, not the binary.</li>
+      <li>Extension APKs. Restore adds the backup's repositories and installs the extensions your series need when they are available.</li>
       <li>Passwords or account credentials.</li>
     </ul>
     <p class="sub">Automatic sync is a paid extra and is not required for any of this.</p>
@@ -434,7 +510,7 @@
     overflow-wrap: anywhere;
   }
 
-  .btn.disabled {
+  .btn:disabled {
     opacity: 0.5;
     pointer-events: none;
   }
@@ -507,10 +583,13 @@
     justify-content: flex-end;
   }
 
-  .chip.danger {
-    color: var(--danger, #d9534f);
-    border-color: currentColor;
-  }
+  .activity { margin-bottom: var(--s4); }
+  .activity span { float: right; }
+  progress { width: 100%; accent-color: var(--accent); }
+  .card { min-width: 0; margin-bottom: var(--s3); overflow-wrap: anywhere; }
+  .card .btn, summary { min-height: 44px; }
+  .acts2, .formats li { flex-wrap: wrap; }
+  summary { cursor: pointer; }
 
   .note-block {
     border-top: 1px solid var(--line);

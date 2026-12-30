@@ -131,8 +131,11 @@ export function ownerStores(): Array<[StoreName, string]> {
 }
 
 export interface Database {
+  historyCandidates?(): Promise<Array<{ seriesId: string; chapterId: string; at: number }>>;
+  getMany?<T>(store: StoreName, keys: string[]): Promise<T[]>;
   get<T>(store: StoreName, key: string): Promise<T | undefined>;
   put(store: StoreName, value: Record<string, unknown>): Promise<void>;
+  putMany?(store: StoreName, rows: Record<string, unknown>[]): Promise<void>;
   all<T>(store: StoreName): Promise<T[]>;
   /**
    * Every row whose key starts with `prefix`, without reading the rest of the store.
@@ -156,10 +159,11 @@ export interface Database {
 }
 
 const DB_NAME = "hardlytracking";
+// 20: one seek per title for History, including existing chapter logs.
 // 19: the character database (`characters`, `characterTags`) — see `src/lib/characters/`;
 // 18: the `owner` index — see `byOwner`, and 17: the bytes stores (`bookFiles`, `downloadPageData`,
 // `imageCacheData`) — see `STORES`.
-const DB_VERSION = 19;
+const DB_VERSION = 20;
 
 function wrap<T>(request: IDBRequest<T>): Promise<T> {
   return new Promise((resolve, reject) => {
@@ -207,13 +211,20 @@ function openIndexedDb(): Promise<Database> {
         store ??= db.createObjectStore(name, { keyPath });
         // The owner index is added to an existing store in place: its rows already carry the
         // field, and IndexedDB fills the index from them as it is created, so no migration pass.
+        if (name === "history" && !store.indexNames.contains("seriesTime")) {
+          store.createIndex("seriesTime", ["seriesId", "at"]);
+        }
         const ownerPath = OWNER_PATH[name];
         if (ownerPath !== undefined && !store.indexNames.contains(OWNER_INDEX)) {
           store.createIndex(OWNER_INDEX, ownerPath);
         }
       }
     };
-    request.onsuccess = () => resolve(request.result);
+    request.onsuccess = () => {
+      const db = request.result;
+      db.onversionchange = () => db.close();
+      resolve(db);
+    };
     request.onerror = () => reject(request.error ?? new Error("could not open indexeddb"));
     // A second connection holding an older version blocks the upgrade, and `onblocked` is the only
     // notice there is: without it the request never settles and boot waits forever. A rejection is
@@ -227,6 +238,47 @@ function openIndexedDb(): Promise<Database> {
     return {
       get: <T,>(store: StoreName, key: string) => wrap<T | undefined>(tx(store, "readonly").get(key) as IDBRequest<T | undefined>),
       put: (store: StoreName, value: Record<string, unknown>) => wrap(tx(store, "readwrite").put(value)).then(() => undefined),
+      historyCandidates: () => new Promise((resolve, reject) => {
+        const rows: Array<{ seriesId: string; chapterId: string; at: number }> = [];
+        const table = tx("history", "readonly");
+        // A single bounded read avoids a browser callback per title for most libraries.
+        // For long logs the index skips all older chapters of each title.
+        const size = table.count();
+        size.onerror = () => reject(size.error);
+        size.onsuccess = () => {
+          if (size.result <= 50000) {
+            resolve(wrap(table.getAll()));
+            return;
+          }
+          const request = table.index("seriesTime").openCursor(null, "prev");
+          request.onerror = () => reject(request.error);
+          request.onsuccess = () => {
+            const cursor = request.result;
+            if (!cursor) { resolve(rows); return; }
+            const row = cursor.value;
+            rows.push(row);
+            // [id] sorts before every [id, timestamp]. Skip the rest of this title.
+            cursor.continue([row.seriesId]);
+          };
+        };
+      }),
+      getMany: async <T,>(store: StoreName, keys: string[]) => {
+        const table = tx(store, "readonly");
+        const rows = await Promise.all(keys.map(key => wrap<T | undefined>(table.get(key))));
+        return rows.filter(row => row !== undefined) as T[];
+      },
+      putMany: (store, rows) => new Promise<void>((resolve, reject) => {
+        const batch = db.transaction(store, "readwrite");
+        batch.oncomplete = () => resolve();
+        batch.onabort = () => reject(batch.error ?? new Error("Backup write interrupted"));
+        try {
+          const table = batch.objectStore(store);
+          for (const row of rows) table.put(row);
+        } catch (error) {
+          batch.abort();
+          reject(error);
+        }
+      }),
       all: <T,>(store: StoreName) => wrap<T[]>(tx(store, "readonly").getAll() as IDBRequest<T[]>),
       // A key range, not a scan: `getAll` on a bounded range reads only the rows in it.
       prefix: <T,>(store: StoreName, prefix: string) =>

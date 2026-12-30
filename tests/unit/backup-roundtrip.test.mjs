@@ -200,3 +200,24 @@ test("a v2 file is read, not refused: the lists it never had arrive empty", asyn
   // The build writes its own version on the way out.
   assert.equal(JSON.parse(serializeSync(parsed)).meta.version, SYNC_VERSION);
 });
+
+test("restore reports committed rows and does not send historical reads to trackers", async () => {
+  const store = new LibraryStore(memoryDatabase());
+  const doc = await documentFromStore(store, { device: DEVICE });
+  const updates = [];
+  let sent = 0;
+  store.onReadMark = () => sent++;
+  for (let i=0; i<805; i++) {
+    const id = 'ch'+i;
+    doc.chapters.push({id,seriesId:'s',name:id,number:i,pageCount:1});
+    doc.readState.push({chapterId:id,read:true});
+  }
+  doc.preferences.push({key:'mihonDownload:ch0',value:{path:'foreign'}});
+  await applyDocument(store, doc, (stage, done, total) => updates.push([done,total]));
+  assert.deepEqual(updates[0],[0,1611]);
+  assert.deepEqual(updates.at(-1),[1611,1611]);
+  assert.ok(updates.every(([done],i) => !i || done >= updates[i-1][0]));
+  assert.equal(sent,0);
+  assert.equal(await store.isRead('ch804'),true);
+  assert.equal(await store.getPref('mihonDownload:ch0'),undefined);
+});

@@ -17,6 +17,24 @@ import com.getcapacitor.annotation.CapacitorPlugin;
 @CapacitorPlugin(name = "MihonRuntime")
 public class MihonRuntimePlugin extends Plugin {
 
+    @PluginMethod
+    public void openExternal(PluginCall call) {
+        try {
+            java.net.URI url = new java.net.URI(call.getString("url", ""));
+            if (!("https".equals(url.getScheme()) || "http".equals(url.getScheme()))
+                    || url.getHost() == null || url.getUserInfo() != null) {
+                call.reject("Invalid chapter address");
+                return;
+            }
+            android.content.Intent intent = new android.content.Intent(
+                android.content.Intent.ACTION_VIEW, android.net.Uri.parse(url.toASCIIString()));
+            getActivity().startActivity(intent);
+            call.resolve();
+        } catch (Exception error) {
+            call.reject("Could not open the browser", error);
+        }
+    }
+
     private DalvikServer server() {
         return DalvikServer.get(getContext());
     }

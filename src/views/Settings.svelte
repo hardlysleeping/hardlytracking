@@ -221,6 +221,10 @@ import AiPanel from "../components/AiPanel.svelte";
     like "Appearance" does not say what is behind it.
   -->
   <nav class="doors" aria-label="Settings pages">
+    <button class="row door sync" onclick={() => go("/backup")}>
+      <span class="t">Backup &amp; restore<span class="s">HardlyTracking, Mihon and Komikku</span></span>
+      <span class="chev" aria-hidden="true">›</span>
+    </button>
     <button class="row door" onclick={() => go("/appearance")}>
       <span class="t">Appearance</span>
       <span class="s">Theme, colours, page background</span>
@@ -242,85 +246,72 @@ import AiPanel from "../components/AiPanel.svelte";
     </button>
   </nav>
 
-  <!-- One page of sections, each of which unfolds where it stands. The General/Trackers tabs made
-       the same page dress up as two pages and hid half the settings behind a press; a section that
-       opens in place keeps everything one scroll away and nothing needs its own route. -->
-  <details class="group" open>
-    <summary><h2>Content</h2></summary>
-    <div class="row">
-      <span>Show sources rated<em class="sub">{CONTENT_LEVELS.find((l) => l.id === settings.contentLevel)?.hint ?? ""}</em></span>
-      <div class="chips">
-        {#each CONTENT_LEVELS as option (option.id)}
-          <button class="chip" class:on={settings.contentLevel === option.id} onclick={() => chooseLevel(option.id)}>
-            {option.label}
-          </button>
-        {/each}
-      </div>
-    </div>
-    {#if ageGate}
-      <div class="age">
-        <p class="agehead">Adult sources</p>
-        <p class="agebody">
-          Nothing about them is classified but their own index. Confirm you are 18 or older and they
-          will be listed and searchable; the setting is remembered on this device.
-        </p>
-        <div class="ageacts">
-          <button class="btn ghost" onclick={() => (ageGate = false)}>Cancel</button>
-          <button class="btn primary" onclick={declareAdult}>I am 18 or older</button>
-        </div>
-      </div>
-    {:else if settings.adultDeclared}
-      <div class="row">
-        <span>
-          Adult sources
-          <em class="sub">
-            Declared {settings.adultDeclaredAt === null ? "on this device" : `on ${new Date(settings.adultDeclaredAt).toLocaleDateString()}`}.
-          </em>
-        </span>
-        <button class="btn ghost" onclick={withdrawAdult}>Turn off</button>
-      </div>
-    {/if}
-  </details>
-
-  <!--
-    One implementation, two doors: the Library page's gear popup draws this same panel, so the
-    options a reader changes on the shelf can never drift from the ones listed here.
-  -->
-  <details class="group" open>
+  <h2 class="section-title">Library &amp; reading</h2>
+  <details class="group">
     <summary><h2>Library</h2></summary>
     <LibrarySettingsPanel />
   </details>
-
-  <details class="group" open>
-    <summary><h2>Privacy</h2></summary>
-    <PrivacyPanel />
+  <details class="group">
+    <summary><h2>Reader</h2></summary>
+    <label class="row">
+      <span>Reading mode</span>
+      <select class="field" value={settings.readerMode} onchange={(event) => settings.set("readerMode", event.currentTarget.value as typeof settings.readerMode)}>
+        <option value="vertical">Vertical</option>
+        <option value="paged">Paged</option>
+        <option value="ltr">Left → right</option>
+        <option value="rtl">Right → left</option>
+        <!-- Two pages at once only exists in a split layout; offering it elsewhere would be a
+             choice that changes nothing. Same rule as the reader's own mode chips. -->
+        {#if settings.libraryPane !== "single"}
+          <option value="duo">Two pages</option>
+        {/if}
+      </select>
+    </label>
+    <label class="row">
+      <span>Fit</span>
+      <select class="field" value={settings.readerFit} onchange={(event) => settings.set("readerFit", event.currentTarget.value as typeof settings.readerFit)}>
+        <option value="width">Width</option>
+        <option value="height">Height</option>
+        <option value="contain">Whole page</option>
+        <option value="fill">Fill the screen (crops)</option>
+      </select>
+    </label>
+    <label class="row">
+      <span>Page spacing</span>
+      <input type="range" min="0" max="24" step="2" value={settings.pageGap} oninput={(event) => settings.set("pageGap", Number(event.currentTarget.value))} />
+    </label>
+    <label class="row">
+      <span>Tap zones turn pages</span>
+      <input type="checkbox" checked={settings.tapZones} onchange={(event) => settings.set("tapZones", event.currentTarget.checked)} />
+    </label>
+    <label class="row">
+      <span>
+        Continue to the next unread chapter
+        <em class="sub">Marking a chapter read points Continue at the next unread one. Off, it stays where you left it.</em>
+      </span>
+      <input
+        type="checkbox"
+        checked={settings.continueAfterFinish === "next-unread"}
+        onchange={(event) => settings.set("continueAfterFinish", event.currentTarget.checked ? "next-unread" : "hold")}
+      />
+    </label>
+    <label class="row">
+      <span>
+        Keep the screen awake
+        {#if !wakeLockSupported}
+          <em class="sub">This device does not let the app hold the screen on, so the switch has no effect here.</em>
+        {/if}
+      </span>
+      <input
+        type="checkbox"
+        checked={settings.keepAwake}
+        disabled={!wakeLockSupported}
+        onchange={(event) => settings.set("keepAwake", event.currentTarget.checked)}
+      />
+    </label>
   </details>
-
-  <details class="group" open>
-    <summary><h2>Keep offline</h2></summary>
-    <KeepOfflinePanel />
-  </details>
-
-  <details class="group" open>
-    <summary><h2>Performance</h2></summary>
-    <div class="row">
-      <span>Work level<em class="sub">{describeLevel(settings.cpuLevel)}</em></span>
-      <div class="chips">
-        {#each CPU_LEVELS as level (level.id)}
-          <button
-            class="chip"
-            class:on={settings.cpuLevel === level.id}
-            title={level.hint}
-            onclick={() => settings.set("cpuLevel", level.id)}
-          >
-            {level.label}
-          </button>
-        {/each}
-      </div>
-    </div>
-    <p class="hint">Downloads and cover warming follow this. It cannot touch the extension host — that runs in its own container, capped by <code>docker-compose.yml</code>.</p>
-
-    <h2>Layout</h2>
+  <details class="group">
+    <summary><h2>Layout &amp; navigation</h2></summary>
     <div class="row">
       <span>Content margins<em class="sub">How much room the content leaves at the edges.</em></span>
       <div class="chips">
@@ -415,105 +406,53 @@ import AiPanel from "../components/AiPanel.svelte";
       <p class="hint">The page-title menu always lists every page, so a page taken off the bar is still one tap away on any device.</p>
     </div>
 
-    <h2>Reader</h2>
-    <label class="row">
-      <span>Reading mode</span>
-      <select class="field" value={settings.readerMode} onchange={(event) => settings.set("readerMode", event.currentTarget.value as typeof settings.readerMode)}>
-        <option value="vertical">Vertical</option>
-        <option value="paged">Paged</option>
-        <option value="ltr">Left → right</option>
-        <option value="rtl">Right → left</option>
-        <!-- Two pages at once only exists in a split layout; offering it elsewhere would be a
-             choice that changes nothing. Same rule as the reader's own mode chips. -->
-        {#if settings.libraryPane !== "single"}
-          <option value="duo">Two pages</option>
-        {/if}
-      </select>
-    </label>
-    <label class="row">
-      <span>Fit</span>
-      <select class="field" value={settings.readerFit} onchange={(event) => settings.set("readerFit", event.currentTarget.value as typeof settings.readerFit)}>
-        <option value="width">Width</option>
-        <option value="height">Height</option>
-        <option value="contain">Whole page</option>
-        <option value="fill">Fill the screen (crops)</option>
-      </select>
-    </label>
-    <label class="row">
-      <span>Page spacing</span>
-      <input type="range" min="0" max="24" step="2" value={settings.pageGap} oninput={(event) => settings.set("pageGap", Number(event.currentTarget.value))} />
-    </label>
-    <label class="row">
-      <span>Tap zones turn pages</span>
-      <input type="checkbox" checked={settings.tapZones} onchange={(event) => settings.set("tapZones", event.currentTarget.checked)} />
-    </label>
-    <label class="row">
-      <span>
-        Continue to the next unread chapter
-        <em class="sub">Marking a chapter read points Continue at the next unread one. Off, it stays where you left it.</em>
-      </span>
-      <input
-        type="checkbox"
-        checked={settings.continueAfterFinish === "next-unread"}
-        onchange={(event) => settings.set("continueAfterFinish", event.currentTarget.checked ? "next-unread" : "hold")}
-      />
-    </label>
-    <label class="row">
-      <span>
-        Keep the screen awake
-        {#if !wakeLockSupported}
-          <em class="sub">This device does not let the app hold the screen on, so the switch has no effect here.</em>
-        {/if}
-      </span>
-      <input
-        type="checkbox"
-        checked={settings.keepAwake}
-        disabled={!wakeLockSupported}
-        onchange={(event) => settings.set("keepAwake", event.currentTarget.checked)}
-      />
-    </label>
   </details>
-
-  <!-- The History page's gear popup draws this same panel — one implementation, two doors. -->
-  <details class="group" open>
+  <details class="group">
     <summary><h2>History</h2></summary>
     <HistorySettingsPanel />
   </details>
-
-  <details class="group" open>
-    <summary><h2>Phone access</h2></summary>
-    <p class="hint">
-      This machine can be the runtime for your phone: it serves the app and its extensions over the network,
-      so the phone needs nothing installed on it.
-    </p>
-    {#if info === null}
-      <p class="hint">Not serving on the network. Start the server with <code>HOST=0.0.0.0 HARDLYTRACKING_TOKEN=… npm run serve</code>.</p>
-    {:else if !info.serving}
-      <p class="hint">Serving on this machine only (127.0.0.1). Restart with <code>HOST=0.0.0.0</code> to let a phone in.</p>
-    {:else if link !== null}
-      <div class="row">
-        <span>Open on your phone<em class="sub">{link}</em></span>
-        <button class="chip" onclick={() => void copyLink()}>{copied ? "Copied" : copyRefused ? "Copy refused — select it" : "Copy"}</button>
-      </div>
-      {#if info.tokenRequired && token === ""}
-        <p class="hint">That link has no token yet — put the server's <code>HARDLYTRACKING_TOKEN</code> on the HT-Server card in Extensions so the phone can call the runtime.</p>
-      {/if}
-    {:else}
-      <p class="hint">Serving on the network, but no network address was found.</p>
-    {/if}
+  <details class="group">
+    <summary><h2>Content</h2></summary>
     <div class="row">
-      <span>
-        HT-Server
-        <em class="sub">
-          {hostValue === "" ? "No host set — this device runs everything itself." : `${hostValue} · ${htServerEnabled() ? "used as a source" : "switched off"}`}
-          The address and token live on the HT-Server's own card in Extensions.
-        </em>
-      </span>
-      <button class="chip" onclick={() => go("/extensions")}>Open in Extensions</button>
+      <span>Show sources rated<em class="sub">{CONTENT_LEVELS.find((l) => l.id === settings.contentLevel)?.hint ?? ""}</em></span>
+      <div class="chips">
+        {#each CONTENT_LEVELS as option (option.id)}
+          <button class="chip" class:on={settings.contentLevel === option.id} onclick={() => chooseLevel(option.id)}>
+            {option.label}
+          </button>
+        {/each}
+      </div>
     </div>
+    {#if ageGate}
+      <div class="age">
+        <p class="agehead">Adult sources</p>
+        <p class="agebody">
+          Nothing about them is classified but their own index. Confirm you are 18 or older and they
+          will be listed and searchable; the setting is remembered on this device.
+        </p>
+        <div class="ageacts">
+          <button class="btn ghost" onclick={() => (ageGate = false)}>Cancel</button>
+          <button class="btn primary" onclick={declareAdult}>I am 18 or older</button>
+        </div>
+      </div>
+    {:else if settings.adultDeclared}
+      <div class="row">
+        <span>
+          Adult sources
+          <em class="sub">
+            Declared {settings.adultDeclaredAt === null ? "on this device" : `on ${new Date(settings.adultDeclaredAt).toLocaleDateString()}`}.
+          </em>
+        </span>
+        <button class="btn ghost" onclick={withdrawAdult}>Turn off</button>
+      </div>
+    {/if}
   </details>
-
-  <details class="group" open>
+  <h2 class="section-title">Device &amp; data</h2>
+  <details class="group">
+    <summary><h2>Offline downloads</h2></summary>
+    <KeepOfflinePanel />
+  </details>
+  <details class="group">
     <summary><h2>Storage</h2></summary>
     <div class="space">
       <div class="spaceline">
@@ -582,16 +521,71 @@ import AiPanel from "../components/AiPanel.svelte";
       <span class="chev">›</span>
     </button>
   </details>
+  <details class="group">
+    <summary><h2>Performance</h2></summary>
+    <div class="row">
+      <span>Work level<em class="sub">{describeLevel(settings.cpuLevel)}</em></span>
+      <div class="chips">
+        {#each CPU_LEVELS as level (level.id)}
+          <button
+            class="chip"
+            class:on={settings.cpuLevel === level.id}
+            title={level.hint}
+            onclick={() => settings.set("cpuLevel", level.id)}
+          >
+            {level.label}
+          </button>
+        {/each}
+      </div>
+    </div>
+    <p class="hint">Downloads and cover warming follow this. It cannot touch the extension host — that runs in its own container, capped by <code>docker-compose.yml</code>.</p>
 
-  <details class="group" open>
-    <summary><h2>Backup</h2></summary>
-    <button class="row link" onclick={() => go("/backup")}>
-      <span>Backup &amp; restore</span>
-      <span class="chev">›</span>
-    </button>
-    <p class="hint">Manual backup is free and always available. Automatic sync is a paid extra and never required to read.</p>
   </details>
-
+  <details class="group">
+    <summary><h2>Privacy</h2></summary>
+    <PrivacyPanel />
+  </details>
+  <details class="group">
+    <summary><h2>Phone access</h2></summary>
+    <p class="hint">
+      This machine can be the runtime for your phone: it serves the app and its extensions over the network,
+      so the phone needs nothing installed on it.
+    </p>
+    {#if info === null}
+      <p class="hint">Not serving on the network. Start the server with <code>HOST=0.0.0.0 HARDLYTRACKING_TOKEN=… npm run serve</code>.</p>
+    {:else if !info.serving}
+      <p class="hint">Serving on this machine only (127.0.0.1). Restart with <code>HOST=0.0.0.0</code> to let a phone in.</p>
+    {:else if link !== null}
+      <div class="row">
+        <span>Open on your phone<em class="sub">{link}</em></span>
+        <button class="chip" onclick={() => void copyLink()}>{copied ? "Copied" : copyRefused ? "Copy refused — select it" : "Copy"}</button>
+      </div>
+      {#if info.tokenRequired && token === ""}
+        <p class="hint">That link has no token yet — put the server's <code>HARDLYTRACKING_TOKEN</code> on the HT-Server card in Extensions so the phone can call the runtime.</p>
+      {/if}
+    {:else}
+      <p class="hint">Serving on the network, but no network address was found.</p>
+    {/if}
+    <div class="row">
+      <span>
+        HT-Server
+        <em class="sub">
+          {hostValue === "" ? "No host set — this device runs everything itself." : `${hostValue} · ${htServerEnabled() ? "used as a source" : "switched off"}`}
+          The address and token live on the HT-Server's own card in Extensions.
+        </em>
+      </span>
+      <button class="chip" onclick={() => go("/extensions")}>Open in Extensions</button>
+    </div>
+  </details>
+  <h2 class="section-title">Services &amp; account</h2>
+  <details class="group">
+    <summary><h2>Trackers</h2></summary>
+    <TrackersPanel />
+  </details>
+  <details class="group">
+    <summary><h2>AI</h2></summary>
+    <AiPanel />
+  </details>
   {#if inbox.signedIn}
     <!--
       The bell: one small row, drawn only for an account, because a message is
@@ -619,19 +613,12 @@ import AiPanel from "../components/AiPanel.svelte";
       </button>
     </section>
   {/if}
-
-  <details class="group" open>
-    <summary><h2>AI</h2></summary>
-    <AiPanel />
+  <details class="group">
+    <summary><h2>Sync account</h2></summary>
+    <SyncAccount />
   </details>
-
-  <details class="group" open>
-    <summary><h2>Trackers</h2></summary>
-    <TrackersPanel />
-  </details>
-
-  <SyncAccount />
-
+  <details class="group">
+    <summary><h2>Notices ({notices.log.length})</h2></summary>
   <section class="notices" aria-label="Notices">
     <header class="nhead">
       <h2>Notices</h2>
@@ -652,6 +639,7 @@ import AiPanel from "../components/AiPanel.svelte";
       </ol>
     {/if}
   </section>
+  </details>
 
   <p class="about">
     HardlyTracking · a Mihon/Komikku-compatible reader. Your library, history and downloads live on
@@ -805,9 +793,17 @@ import AiPanel from "../components/AiPanel.svelte";
     max-width: 52ch;
   }
 
+  .section-title { margin: var(--s5) 0 var(--s1); color: var(--accent); }
+  details.group:not([open]) > summary { margin: 0; }
+  details.group[open] { padding-bottom: var(--s3); }
+  summary h2 {
+    text-transform: none;
+    letter-spacing: normal;
+    color: var(--text-1);
+    font-size: var(--t-md);
+    font-weight: 500;
+  }
   .group {
-    margin-bottom: var(--s5);
-    padding-bottom: var(--s3);
     border-bottom: 1px solid var(--line);
   }
 

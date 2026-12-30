@@ -21,6 +21,32 @@
 
   let { current = null }: { current?: string | null } = $props();
 
+  import PaneReader from "../components/PaneReader.svelte";
+  import { readerPane } from "../state/reader-pane.svelte";
+  import PaneLayout from "../components/PaneLayout.svelte";
+  import { libraryLayout } from "../lib/layout-modes";
+
+  import { viewport } from "../lib/layout.svelte";
+  import SourcePage from "./Source.svelte";
+  import SeriesPage from "./Series.svelte";
+
+  const layout = $derived(libraryLayout(viewport.width, viewport.height, {
+    pane: settings.libraryPane, stacked: settings.stackedPanes,
+    splitRatio: settings.splitRatio, splitRatio3: settings.splitRatio3, detailShare: settings.detailShare,
+  }));
+  const split = $derived(layout.mode === "split");
+  $effect(() => {
+    if (split) return readerPane.showsPane();
+  });
+  let selected = $state<string | null>(null);
+  let series = $state<string | null>(null);
+  function choose(id: string) {
+    if (!split) return go(pathTo("source", id));
+    readerPane.close();
+    selected = id;
+    series = null;
+  }
+
   let query = $state("");
 
   /** The pin mark with the search-scoped pins folded in: one glyph, both consequences. */
@@ -49,6 +75,7 @@
     return [...list].sort((a, b) => a.provider.localeCompare(b.provider) || a.name.localeCompare(b.name) || (a.lang ?? "").localeCompare(b.lang ?? ""));
   });
 
+  const chosen = $derived(sources.find(row => row.id === (selected ?? current)));
   const byProvider = $derived(
     [...new Set(sources.map((source) => source.provider))].map((provider) => ({
       provider,
@@ -62,13 +89,15 @@
   const hostDown = $derived(library.sources.length === 0 && (library.profile?.warnings.length ?? 0) > 0);
 </script>
 
-<section class="view">
+<section class="view" class:wide={split}>
   <header class="top">
     <PageMenu title="Browse" current="browse" />
     <div class="acts">
       <button class="btn" onclick={() => go("/extensions")}>Extensions{installed > 0 ? ` · ${installed}` : ""}</button>
     </div>
   </header>
+  <PaneLayout {layout}>
+  {#snippet children()}
 
   {#if hostDown}
     <p class="note warn">No extension host answered, so there is nothing to browse yet. Check the runtime, then reload.</p>
@@ -137,8 +166,8 @@
         <h2>{group.label}<span>{group.rows.length}</span></h2>
         <div class="rows">
           {#each group.rows as source (source.id)}
-            <div class="rowwrap" class:current={current === source.id}>
-              <button class="row" onclick={() => go(pathTo("source", source.id))}>
+            <div class="rowwrap" class:current={chosen?.id === source.id}>
+              <button class="row" onclick={() => choose(source.id)}>
                 <span class="name">{source.name}</span>
                 {#if languageLabel(source.lang)}<span class="lang">{languageLabel(source.lang)}</span>{/if}
                 {#if source.nsfw}<span class="nsfw">18+</span>{/if}
@@ -197,6 +226,29 @@
       <p class="empty">No source matches “{query}”.</p>
     {/if}
   {/if}
+  {/snippet}
+  {#snippet detail()}
+    {#if chosen}
+      <div hidden={!!readerPane.open && !layout.thirdWidth}>
+      {#key chosen.id}
+        <SourcePage sourceId={chosen.id} embedded onseries={layout.thirdWidth ? (id) => { readerPane.close(); series = id; } : undefined} />
+      {/key}
+      </div>
+      {#if readerPane.open && !layout.thirdWidth}<PaneReader />{/if}
+    {:else}
+      <p class="hint">Pick a source to browse its titles.</p>
+    {/if}
+  {/snippet}
+  {#snippet third()}
+    {#if chosen && readerPane.open}
+      <PaneReader />
+    {:else if chosen && series}
+      <SeriesPage seriesId={series} embedded />
+    {:else}
+      <p class="hint">Pick a title to see its chapters.</p>
+    {/if}
+  {/snippet}
+  </PaneLayout>
 </section>
 
 <style>
@@ -207,6 +259,7 @@
     color: var(--text-3);
   }
 
+  .view.wide { max-width: none; }
   .view {
     padding: var(--s4) var(--s4) var(--s7);
     max-width: 1200px;
@@ -451,7 +504,7 @@
     background: var(--surface-2);
   }
 
-  .row.current {
+  .rowwrap.current .row {
     background: var(--surface-2);
   }
 

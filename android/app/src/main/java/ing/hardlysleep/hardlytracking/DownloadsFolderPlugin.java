@@ -4,6 +4,10 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.net.Uri;
+import android.database.Cursor;
+import android.provider.DocumentsContract.Document;
+import java.util.ArrayList;
+import java.util.List;
 import android.provider.DocumentsContract;
 import android.util.Base64;
 
@@ -109,136 +113,149 @@ public class DownloadsFolderPlugin extends Plugin {
         call.resolve();
     }
 
-    /**
-     * The folder, one level at a time: series folders, and each one's chapter folders or files.
-     *
-     * One level rather than a full recursive walk: a Mihon downloads tree is thousands of documents,
-     * and a scan that reads every page name up front takes seconds on a phone. Chapter pages are
-     * listed by `chapter`, when something is actually opened.
-     */
+    /** Check the chosen folder and the two common automatic backup directories. */
+    @PluginMethod
+    public void latestBackup(PluginCall call) {
+        try {
+            DocumentFile root = root();
+            if (root == null || !root.getUri().toString().equals(call.getString("path"))) {
+                call.reject("The selected folder changed. Choose it again.");
+                return;
+            }
+            List<Entry> files = children(root.getUri());
+            for (Entry entry : new ArrayList<>(files)) {
+                if (entry.directory && (entry.name.equalsIgnoreCase("backup") || entry.name.equalsIgnoreCase("backups"))) {
+                    files.addAll(children(entry.uri));
+                }
+            }
+            Entry best = null;
+            for (Entry file : files) {
+                if (file.directory || !extensionOf(file.name).equals("tachibk") || file.size == 0) continue;
+                if (best == null || file.modified > best.modified ||
+                    (file.modified == best.modified && file.name.compareTo(best.name) > 0)) best = file;
+            }
+            JSObject answer = new JSObject();
+            if (best != null) {
+                answer.put("name", best.name);
+                answer.put("path", best.uri.toString());
+            }
+            call.resolve(answer);
+        } catch (Exception error) {
+            call.reject("Cannot read backups. Choose the folder again.", error);
+        }
+    }
+
+    // Query all metadata in one provider call per directory. DocumentFile getters each
+    // make a separate round trip, which can stall a scan of thousands of chapters.
+    private record Entry(Uri uri, String name, String mimeType, boolean directory, long size, long modified) {}
+
+    private List<Entry> children(Uri parent) {
+        Uri listing = DocumentsContract.buildChildDocumentsUriUsingTree(parent, DocumentsContract.getDocumentId(parent));
+        String[] columns = { Document.COLUMN_DOCUMENT_ID, Document.COLUMN_DISPLAY_NAME,
+            Document.COLUMN_MIME_TYPE, Document.COLUMN_SIZE, Document.COLUMN_LAST_MODIFIED };
+        List<Entry> entries = new ArrayList<>();
+        try (Cursor cursor = getContext().getContentResolver().query(listing, columns, null, null, null)) {
+            if (cursor == null) throw new IllegalStateException("Folder listing unavailable");
+            while (cursor.moveToNext()) {
+                String name = cursor.getString(1);
+                if (isIgnored(name)) continue;
+                Uri uri = DocumentsContract.buildDocumentUriUsingTree(parent, cursor.getString(0));
+                entries.add(new Entry(uri, name, cursor.getString(2), Document.MIME_TYPE_DIR.equals(cursor.getString(2)),
+                    cursor.isNull(3) ? -1 : cursor.getLong(3), cursor.getLong(4)));
+            }
+        }
+        return entries;
+    }
+
     @PluginMethod
     public void scan(PluginCall call) {
-        DocumentFile root = root();
-        if (root == null) {
-            call.reject("no download folder has been chosen");
-            return;
-        }
-        root = downloadsRoot(root);
-        JSArray series = new JSArray();
-        if (isMangaDir(root)) {
-            series.put(seriesRow(root, null));
-        } else {
-            scanSeries(root, series);
-        }
-        JSObject answer = new JSObject();
-        answer.put("folder", describe(root));
-        answer.put("series", series);
-        call.resolve(answer);
+        // Keep the Capacitor plugin queue free for reading and navigation during a scan.
+        new Thread(() -> {
+            try {
+                DocumentFile root = root();
+                String expected = call.getString("path");
+                if (root == null || (expected != null && !expected.equals(root.getUri().toString()))) {
+                    call.reject("Download folder unavailable. Choose it again.");
+                    return;
+                }
+                DocumentFile downloads = downloadsRoot(root);
+                JSArray series = new JSArray();
+                scanFolder(new Entry(downloads.getUri(), downloads.getName(), Document.MIME_TYPE_DIR, true, 0, 0), null, 0, series);
+                JSObject answer = new JSObject();
+                answer.put("folder", describe(downloads));
+                answer.put("series", series);
+                call.resolve(answer);
+            } catch (Exception error) {
+                call.reject("Cannot scan downloads. Check folder access and try again.", error);
+            }
+        }, "DownloadsFolderScan").start();
     }
 
-    private void scanSeries(DocumentFile root, JSArray series) {
-        for (DocumentFile entry : root.listFiles()) {
-            if (!entry.isDirectory() || !entry.canRead()) continue;
-            if (isIgnored(entry.getName())) continue;
-            // Mihon nests one level deeper than it looks: <root>/<source>/<manga>/<chapter>. The
-            // tree is read by shape rather than by counting slashes, because the folder the user
-            // picks may be the root, one source, or one manga — all three should work.
-            if (isMangaDir(entry)) {
-                String name = root.getName();
-                series.put(seriesRow(entry, "downloads".equalsIgnoreCase(name) ? null : name));
-                continue;
-            }
-            for (DocumentFile manga : entry.listFiles()) {
-                if (!manga.isDirectory() || !manga.canRead() || isIgnored(manga.getName())) continue;
-                if (!isMangaDir(manga)) continue;
-                series.put(seriesRow(manga, entry.getName()));
-            }
-        }
+    // Accept downloads, source, or title as the chosen root. Reuse each directory
+    // listing to distinguish a chapter of images from another level of titles.
+    private void scanFolder(Entry folder, String source, int depth, JSArray series) {
+        scanFolder(folder, source, depth, series, children(folder.uri));
     }
 
-    /** One manga folder: its title, the source folder it sits in, and its chapters. */
-    private JSObject seriesRow(DocumentFile folder, String source) {
-        JSObject row = new JSObject();
-        row.put("title", folder.getName() == null ? "" : folder.getName());
-        row.put("path", folder.getUri().toString());
-        if (source != null) row.put("source", source);
+    private void scanFolder(Entry folder, String source, int depth, JSArray series, List<Entry> entries) {
         JSArray chapters = new JSArray();
-        for (DocumentFile child : folder.listFiles()) {
-            if (!child.canRead()) continue;
-            String name = child.getName();
-            if (name == null || isIgnored(name)) continue;
-            boolean isFolder = child.isDirectory();
-            String ext = extensionOf(name);
-            if (!isFolder && !isChapterFile(ext)) continue;
-            if (isFolder && isEmptyFolder(child)) continue;
+        for (Entry child : entries) {
+            int pages = 0;
+            if (child.directory) {
+                List<Entry> contents = children(child.uri);
+                for (Entry page : contents) {
+                    if (!page.directory && isImage(extensionOf(page.name), page.mimeType)) pages++;
+                }
+                // Covers beside archives or chapter folders do not turn a title into a chapter.
+                boolean nested = contents.stream().anyMatch(e -> e.directory || isChapterFile(extensionOf(e.name), e.mimeType));
+                if (pages == 0 || nested) {
+                    if (depth < 2) scanFolder(child, "downloads".equalsIgnoreCase(folder.name) ? null : folder.name,
+                        depth + 1, series, contents);
+                    continue;
+                }
+            } else if (!isChapterFile(extensionOf(child.name), child.mimeType)) continue;
             JSObject chapter = new JSObject();
-            chapter.put("name", isFolder ? name : stripExtension(name));
-            chapter.put("path", child.getUri().toString());
-            chapter.put("kind", isFolder ? "folder" : "file");
-            if (!isFolder) {
+            chapter.put("name", child.directory ? child.name : stripExtension(child.name));
+            chapter.put("path", child.uri.toString());
+            chapter.put("kind", child.directory ? "folder" : "file");
+            if (child.directory) chapter.put("pageCount", pages);
+            else {
+                String ext = chapterExtension(extensionOf(child.name), child.mimeType);
                 chapter.put("ext", ext);
-                chapter.put("bytes", child.length());
+                chapter.put("mimeType", child.mimeType);
+                chapter.put("bytes", child.size);
             }
             chapters.put(chapter);
         }
+        if (chapters.length() == 0) return;
+        JSObject row = new JSObject();
+        row.put("title", folder.name);
+        row.put("path", folder.uri.toString());
+        if (source != null) row.put("source", source);
         row.put("chapters", chapters);
-        return row;
+        series.put(row);
     }
 
-    /**
-     * Does this folder hold chapters, rather than holding manga folders?
-     *
-     * A chapter is a folder of images or an archive/PDF file, so one look at the children settles it.
-     * That is what lets the scan accept the root, one source folder, or one manga folder as the pick.
-     */
-    private static boolean isMangaDir(DocumentFile folder) {
-        for (DocumentFile child : folder.listFiles()) {
-            String name = child.getName();
-            if (name == null || isIgnored(name)) continue;
-            if (child.isFile()) {
-                if (isChapterFile(extensionOf(name))) return true;
-                continue;
-            }
-            if (child.isDirectory() && hasImage(child)) return true;
-        }
-        return false;
-    }
-
-    private static boolean hasImage(DocumentFile folder) {
-        for (DocumentFile child : folder.listFiles()) {
-            String name = child.getName();
-            if (name != null && child.isFile() && isImage(extensionOf(name))) return true;
-        }
-        return false;
-    }
-
-    /** One chapter folder's page documents, in name order — the folder's own listing, no copy. */
     @PluginMethod
     public void chapter(PluginCall call) {
-        String path = call.getString("path");
-        Uri uri = path == null || path.isEmpty() ? null : Uri.parse(path);
-        DocumentFile folder = uri != null && DocumentsContract.isTreeUri(uri)
-            ? DocumentFile.fromTreeUri(getContext(), uri) : null;
-        if (folder == null) {
-            call.reject("that chapter is not readable");
-            return;
+        try {
+            // fromTreeUri would reopen the grant root and discard this chapter's document ID.
+            Uri folder = Uri.parse(call.getString("path", ""));
+            JSArray pages = new JSArray();
+            for (Entry page : children(folder)) {
+                if (page.directory || !isImage(extensionOf(page.name), page.mimeType)) continue;
+                JSObject row = new JSObject();
+                row.put("name", page.name);
+                row.put("path", page.uri.toString());
+                row.put("mediaType", page.mimeType);
+                pages.put(row);
+            }
+            JSObject answer = new JSObject();
+            answer.put("pages", pages);
+            call.resolve(answer);
+        } catch (Exception error) {
+            call.reject("Cannot open this chapter. Reconnect its downloads folder.", error);
         }
-        if (!folder.isDirectory()) {
-            call.reject("not a chapter folder: " + folder.getName());
-            return;
-        }
-        JSArray pages = new JSArray();
-        for (DocumentFile page : folder.listFiles()) {
-            String name = page.getName();
-            if (name == null || !page.isFile() || !isImage(extensionOf(name))) continue;
-            JSObject row = new JSObject();
-            row.put("name", name);
-            row.put("path", page.getUri().toString());
-            pages.put(row);
-        }
-        JSObject answer = new JSObject();
-        answer.put("pages", pages);
-        call.resolve(answer);
     }
 
     /**
@@ -376,14 +393,6 @@ public class DownloadsFolderPlugin extends Plugin {
         return name.startsWith(".") || lower.endsWith("_tmp") || lower.equals("covers");
     }
 
-    /** A directory with no readable child is not a chapter — Mihon leaves empty ones behind. */
-    private static boolean isEmptyFolder(DocumentFile folder) {
-        for (DocumentFile child : folder.listFiles()) {
-            if (child.isFile()) return false;
-        }
-        return true;
-    }
-
     private static String extensionOf(String name) {
         int dot = name.lastIndexOf('.');
         return dot < 0 ? "" : name.substring(dot + 1).toLowerCase(Locale.US);
@@ -394,11 +403,24 @@ public class DownloadsFolderPlugin extends Plugin {
         return dot <= 0 ? name : name.substring(0, dot);
     }
 
+    private static String chapterExtension(String ext, String mimeType) {
+        if (isChapterFile(ext)) return ext;
+        if ("application/zip".equalsIgnoreCase(mimeType) || "application/x-cbz".equalsIgnoreCase(mimeType)) return "cbz";
+        if ("application/x-rar-compressed".equalsIgnoreCase(mimeType)) return "cbr";
+        if ("application/pdf".equalsIgnoreCase(mimeType)) return "pdf";
+        return "";
+    }
+
+    private static boolean isChapterFile(String ext, String mimeType) {
+        return isChapterFile(ext) || !chapterExtension(ext, mimeType).isEmpty();
+    }
+
     private static boolean isChapterFile(String ext) {
         return ext.equals("cbz") || ext.equals("cbr") || ext.equals("zip") || ext.equals("pdf");
     }
 
-    private static boolean isImage(String ext) {
+    private static boolean isImage(String ext, String mimeType) {
+        if (ext.isEmpty() && mimeType != null && mimeType.toLowerCase(Locale.US).startsWith("image/")) return true;
         switch (ext) {
             case "jpg":
             case "jpeg":

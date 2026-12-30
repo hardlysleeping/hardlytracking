@@ -9,6 +9,25 @@ mod save;
 
 use tauri::Manager;
 
+#[tauri::command]
+fn open_external(url: String) -> Result<(), String> {
+    let url = tauri::Url::parse(&url).map_err(|e| e.to_string())?;
+    if !matches!(url.scheme(), "http" | "https")
+        || url.host().is_none() || !url.username().is_empty() || url.password().is_some()
+    {
+        return Err("Invalid chapter address".into());
+    }
+    #[cfg(target_os = "linux")]
+    {
+        let mut child = std::process::Command::new("xdg-open")
+            .arg(url.as_str()).spawn().map_err(|e| e.to_string())?;
+        std::thread::spawn(move || { let _ = child.wait(); });
+        Ok(())
+    }
+    #[cfg(not(target_os = "linux"))]
+    Err("Copy the address into your browser".into())
+}
+
 pub fn run() {
     let builder = tauri::Builder::default();
     #[cfg(feature = "hardlyui")]
@@ -20,6 +39,7 @@ pub fn run() {
         .plugin(tauri_plugin_sql::Builder::default().build())
         .manage(runtime::RuntimeState::default())
         .invoke_handler(tauri::generate_handler![
+            open_external,
             runtime::mihon_runtime_start,
             runtime::mihon_runtime_status,
             runtime::mihon_runtime_stop,

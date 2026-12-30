@@ -14,15 +14,23 @@ class VisibilityState {
   #store: LibraryStore | null = null;
   #generation = 0;
   #pending: Promise<void> | null = null;
+  #mappingsRevision = -1;
 
   load(store: LibraryStore): Promise<void> {
     if (this.#store === store && this.#pending) return this.#pending;
+    // Same store and no mapping was written since: the gate already has its answer. Reloading every
+    // mount made a locked library empty itself and refill on every Library -> Series -> back.
+    if (this.#store === store && this.ready && this.#mappingsRevision === store.revisionOf("mappings")) {
+      return Promise.resolve();
+    }
     this.#store = store;
     const generation = ++this.#generation;
+    const revision = store.revisionOf("mappings");
     this.ready = false;
     this.#pending = store.listMappings().then((rows) => {
       if (generation !== this.#generation) return;
       this.mappings = new Map(rows.map((row) => [row.seriesId, row]));
+      this.#mappingsRevision = revision;
       this.ready = true;
     }).catch(() => {
       // Fail closed while locked; a later mount can retry a failed local read.

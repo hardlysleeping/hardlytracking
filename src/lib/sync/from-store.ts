@@ -52,6 +52,7 @@ function isLocalOnlyKey(key: string): boolean {
 const isReadKey = (key: string): boolean => key.startsWith(READ_PREFIX);
 
 export interface BuildOptions {
+  onProgress?: (done: number, total: number) => void;
   device: string;
   at?: number;
 }
@@ -73,7 +74,12 @@ export async function documentFromStore(store: LibraryStore, options: BuildOptio
     store.listRepos(),
   ]);
 
+  const savedIds = new Set(series.map(row => row.id));
+  for (const known of await store.listKnownSeries()) {
+    if (known.imported && !savedIds.has(known.id)) series.push(known.imported);
+  }
   doc.series = series.map((row) => ({
+    ...(!savedIds.has(row.id) ? { favorite: false } : {}),
     id: row.id,
     provider: row.provider,
     title: row.title,
@@ -90,7 +96,8 @@ export async function documentFromStore(store: LibraryStore, options: BuildOptio
   // the read mark is a `readState` row, and one fact must not have two carriers.
   const seriesOf = new Map<string, string>();
   const chapters: SyncChapter[] = [];
-  for (const row of series) {
+  for (const [index, row] of series.entries()) {
+    if (index % 20 === 0) options.onProgress?.(index, series.length);
     for (const chapter of await store.listChapters(row.id)) {
       seriesOf.set(chapter.id, row.id);
       chapters.push({
@@ -104,6 +111,7 @@ export async function documentFromStore(store: LibraryStore, options: BuildOptio
       });
     }
   }
+  options.onProgress?.(series.length, series.length);
   doc.chapters = chapters;
 
   doc.categories = categories.map((row) => ({

@@ -41,7 +41,7 @@ function cornerOr(value: unknown): NavCorner {
 
 import { DEFAULT_READ_AHEAD, readAheadOf, type ReadAhead } from "../lib/reader-ahead";
 import { scaleMapOf } from "../lib/reader-scale";
-import { browseMode, rowStyleOf, type RowStyle } from "../lib/browse-display";
+import { browseMode, columnsFor, rowStyleOf, type GridTitle, type RowStyle } from "../lib/browse-display";
 import { aiBaseUrlOf, aiModelsOf, aiProviderOf, type AiProviderId } from "../lib/ai/providers";
 export type LibraryView = "grid" | "compact" | "list" | "row" | "card";
 export type Sort = "title" | "recent" | "source";
@@ -60,13 +60,9 @@ export interface Prefs {
    * library, so it travels in an export and survives a relaunch like every other display choice.
    */
   rowStyle: RowStyle;
-  /**
-   * Where a grid tile's title goes: under the artwork, or on it.
-   *
-   * `below` is the readable default. `overlay` buys back the whole title row on a phone — the shelf
-   * becomes covers and nothing else — which is what "compact" has to mean when the screen is 440 px.
-   */
-  browseTitle: "below" | "overlay";
+  browseTitle: GridTitle;
+  /** Preferred tiles per row, or zero for automatic sizing. */
+  browseColumns: number;
   coverSize: number;
   /** Auto follows the device class; Custom is the cover-size slider. */
   libraryDensity: DensityPreference;
@@ -190,6 +186,7 @@ export interface Prefs {
   /** Remove comfort-only chrome (screen heading, Continue strip) so the grid keeps the pixels. */
   maximizeSpace: boolean;
   /** One pane or two, for the library. */
+  stackedPanes: boolean;
   libraryPane: PanePreference;
   /** The narrowest shelf a two-pane split may leave, in px. */
   /** One pane or two, for history. */
@@ -252,7 +249,8 @@ class Settings {
 
   libraryView = $state<LibraryView>("grid");
   rowStyle = $state<RowStyle>("line");
-  browseTitle = $state<"below" | "overlay">("below");
+  browseTitle = $state<GridTitle>("below");
+  browseColumns = $state(0);
   coverSize = $state(132);
   libraryDensity = $state<DensityPreference>("auto");
   categoryNav = $state<CategoryNavPreference>("automatic");
@@ -300,6 +298,7 @@ class Settings {
   adultDeclaredAt = $state<number | null>(null);
   contentMargins = $state<Margins>("comfortable");
   maximizeSpace = $state(false);
+  stackedPanes = $state(false);
   libraryPane = $state<PanePreference>("auto");
   historyPane = $state<PanePreference>("auto");
   /** Bottom right: where the thumb already is on a phone held in one hand. */
@@ -338,7 +337,8 @@ class Settings {
     this.rowStyle = rowStyleOf(await read<unknown>("rowStyle", this.rowStyle));
     this.toolsCollapsed = (await read<boolean>("toolsCollapsed", false)) === true;
     const title = await read("browseTitle", this.browseTitle);
-    this.browseTitle = title === "overlay" ? "overlay" : "below";
+    this.browseTitle = title === "overlay" || title === "hidden" ? title : "below";
+    this.browseColumns = columnsFor(await read("browseColumns", this.browseColumns));
     this.coverSize = await read("coverSize", this.coverSize);
     this.libraryDensity = await read("libraryDensity", this.libraryDensity);
     this.categoryNav = await read("categoryNav", this.categoryNav);
@@ -389,6 +389,7 @@ class Settings {
     this.adultDeclaredAt = await read("adultDeclaredAt", this.adultDeclaredAt);
     this.contentMargins = await read("contentMargins", this.contentMargins);
     this.maximizeSpace = await read("maximizeSpace", this.maximizeSpace);
+    this.stackedPanes = (await read("stackedPanes", false)) === true;
     this.libraryPane = await read("libraryPane", this.libraryPane);
     this.historyPane = await read("historyPane", this.historyPane);
     this.historyNavCorner = cornerOr(await read<unknown>("historyNavCorner", this.historyNavCorner));
@@ -421,6 +422,7 @@ class Settings {
    */
   set<K extends keyof Prefs>(key: K, value: Prefs[K]): void {
     const normalised =
+      key === "browseColumns" ? columnsFor(value) :
       key === "readerAhead"
         ? readAheadOf(value)
         : key === "autoscrollSpeed"

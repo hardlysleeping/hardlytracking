@@ -32,3 +32,33 @@ export function hostOf(url: string): string {
     return url;
   }
 }
+
+import { nativePlatform, nativePlugin } from "./webview/native-bridge";
+
+/** Only resolve web paths on the source's own site. Backup chapter IDs are untrusted. */
+export function chapterWebUrl(id: string, sources: readonly {id: string; baseUrl?: string}[]): string | null {
+  const match = /^(dalvik|htserver):ch:([^:]+):(.+)$/.exec(id);
+  if (!match) return null;
+  const [, provider, source, path] = match;
+  if (!/^(?:\/(?!\/)|https?:\/\/)/i.test(path) || /[\\\x00-\x1f]/.test(path)) return null;
+  const installed = sources.find(row => row.id === provider + ":src:" + source)?.baseUrl;
+  const base = installed || (source === "7422099479605463706" && path.startsWith("/reader/") ? "https://batcave.biz" : "");
+  try {
+    const site = new URL(base);
+    const url = new URL(path, site);
+    if (!/^https?:$/.test(site.protocol) || url.origin !== site.origin || url.username || url.password) return null;
+    return url.href;
+  } catch {
+    return null;
+  }
+}
+
+export async function openChapterSite(url: string): Promise<void> {
+  if (nativePlatform() === "android") {
+    const runtime = nativePlugin<{openExternal(args: {url: string}): Promise<void>}>("MihonRuntime");
+    if (runtime?.openExternal) return runtime.openExternal({url});
+  }
+  const desktop = (globalThis as {__TAURI_INTERNALS__?: {invoke(command: string, args: {url: string}): Promise<void>}}).__TAURI_INTERNALS__;
+  if (desktop) return desktop.invoke("open_external", {url});
+  return openExternal(url);
+}

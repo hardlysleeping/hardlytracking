@@ -41,7 +41,7 @@
   </label>
 
   <label class="row">
-    <span>Library panes<em class="sub">Two panes put the series beside the shelf, like a tablet.</em></span>
+    <span>Library panes<em class="sub">Also applies to Browse and Search.</em></span>
     <select
       class="field"
       value={settings.libraryPane}
@@ -51,6 +51,10 @@
         <option value={choice.id}>{choice.label}</option>
       {/each}
     </select>
+  </label>
+  <label class="row">
+    <span>Stack panes<em class="sub">Across all views, place the last two panes one above the other.</em></span>
+    <input type="checkbox" checked={settings.stackedPanes} onchange={(event) => settings.set("stackedPanes", event.currentTarget.checked)} />
   </label>
 
   <label class="row">

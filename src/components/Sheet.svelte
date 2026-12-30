@@ -16,8 +16,10 @@
     onclose: () => void;
     children: Snippet;
     footer?: Snippet;
+    /** A wider dialog for multi-column content on tablets and desktops; still a sheet on phones. */
+    wide?: boolean;
   }
-  let { open, title, onclose, children, footer }: Props = $props();
+  let { open, title, onclose, children, footer, wide = false }: Props = $props();
 
   let panel = $state<HTMLDivElement | null>(null);
 
@@ -41,6 +43,7 @@
   <div
     class="panel"
     class:sheet={viewport.size === "compact"}
+    class:wide={wide && viewport.size !== "compact"}
     role="dialog"
     aria-modal="true"
     aria-label={title}
@@ -67,7 +70,6 @@
     inset: 0;
     z-index: 40;
     background: rgb(0 0 0 / 55%);
-    backdrop-filter: blur(2px);
   }
 
   .panel {
@@ -85,6 +87,11 @@
     transform: translate(-50%, -50%);
     width: min(520px, calc(100vw - 32px));
     border-radius: var(--r3);
+  }
+
+  /* Tablet/desktop content with columns: use the width instead of a narrow phone sheet. */
+  .panel.wide {
+    width: min(760px, calc(100vw - 48px));
   }
 
   /* phone: a sheet that comes up from the bottom, with the safe area respected */

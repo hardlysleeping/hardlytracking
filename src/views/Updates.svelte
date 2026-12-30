@@ -25,7 +25,7 @@
     loading = true;
     error = null;
     try {
-      asked = Math.min(library.library.length, 150);
+      asked = library.library.length;
       rows = await library.refreshUpdates();
       // Opening this screen is what clears the "new" badge on the cards: the mark is the newest
       // chapter each title had when the user looked, so nothing has to be read to acknowledge it.
@@ -44,7 +44,7 @@
   }
 
   $effect(() => {
-    if (library.ready && !checked && !loading && library.library.length > 0) void refresh();
+    if (library.ready && !library.extensionHostStarting && !checked && !loading && library.library.length > 0) void refresh();
   });
 
   /**
@@ -107,7 +107,9 @@
 <section class="view">
   <header class="top">
     <h2 class="heading">Updates</h2>
-    <button class="btn" disabled={loading} onclick={() => void refresh()}>{loading ? "Checking…" : "Check now"}</button>
+    <button class="btn" disabled={loading || library.extensionHostStarting} onclick={() => void refresh()}>
+      {loading ? "Checking…" : library.extensionHostStarting ? "Waiting for host…" : "Check now"}
+    </button>
   </header>
 
   {#if error}<p class="banner">{error}</p>{/if}
@@ -129,6 +131,8 @@
     </div>
   {:else if loading && rows.length === 0}
     <p class="empty">Asking {asked || library.library.length} titles for their chapters…</p>
+  {:else if library.extensionHostStarting && !checked}
+    <p class="empty">Waiting for the extension host before asking {library.library.length} {library.library.length === 1 ? "title" : "titles"} for chapters…</p>
   {:else if shown.length === 0 && checked}
     <p class="empty">
       {#if rows.length > 0}

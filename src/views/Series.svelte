@@ -8,8 +8,10 @@
    */
   import { privacy } from "../state/privacy.svelte";
   import { visibility } from "../state/visibility.svelte";
+  import OpenChapter from "../components/OpenChapter.svelte";
   import { library } from "../state/library.svelte";
   import { categories } from "../state/categories.svelte";
+  import { preferLinkedDownloads } from "../lib/files/mihon-downloads";
   import { downloads } from "../state/downloads.svelte";
   import { settings } from "../state/settings.svelte";
   import { providerFor } from "../api/registry";
@@ -42,6 +44,9 @@
 
   let series = $state<Series | null>(null);
   let chapters = $state<Chapter[]>([]);
+  let linked = $state.raw(new Set<string>());
+  let remoteId = $state("");
+  const offline = $derived(preferLinkedDownloads(remoteId, linked, library.sources));
   let saved = $state(false);
   let busy = $state(true);
   /** What the source did not receive, when a mark-read only landed on this device. */
@@ -94,6 +99,8 @@
     error = null;
     series = null;
     chapters = [];
+    linked = new Set();
+    remoteId = id;
     saved = false;
     position = null;
     titleCharacters = { entries: [] };
@@ -106,18 +113,28 @@
     try {
       // Render persisted content before asking any source. A runtime starting in the background
       // must not prevent opening a title or its downloaded chapters.
-      const [stored, cached, rememberedPosition, prefs] = await Promise.all([
-        profile.store.getSeries(id), profile.store.listChapters(id), profile.store.getPosition(id), profile.store.listPrefs(),
+      const [favorite, cached, rememberedPosition] = await Promise.all([
+        profile.store.getSeries(id), profile.store.listChapters(id), profile.store.getPosition(id),
       ]);
-      const storedRead = new Set(prefs.filter(row => String(row.key).startsWith('read:') && row.value === true)
-        .map(row => String(row.key).slice(5)));
+      const stored = favorite ?? (await profile.store.getKnownSeries(id))?.imported;
+      const flags = await profile.store.chapterFlags(cached);
       if (!current()) return;
+      if (stored && flags.linked.size && id.startsWith("dalvik:")) {
+        const mapping = await profile.store.getMapping(id);
+        if (!current()) return;
+        remoteId = mapping?.remoteSeriesId || id;
+      }
+      linked = flags.linked;
+      const storedRead = flags.read;
       if (stored !== undefined) {
         series = stored;
         chapters = cached.map(chapter => ({ ...chapter, read: chapter.read || storedRead.has(chapter.id) }));
-        saved = true;
+        saved = favorite !== undefined;
         position = rememberedPosition ?? null;
         busy = false;
+        // A linked chapter already has a page loader. Asking a missing extension for
+        // metadata here would put an error over a perfectly readable download.
+        if (offline || id.startsWith("local:mihondl:")) return;
       }
       // The remote half waits for the selection to settle when this page is a pane. A burst of
       // taps is one decision, and only the title it settles on is worth a round trip — the stored
@@ -138,15 +155,14 @@
       if (!current()) return;
       saved = freshSaved;
       position = freshPosition ?? null;
-      chapters = freshChapters;
+      const freshIds = new Set(freshChapters.map(chapter => chapter.id));
+      chapters = [...freshChapters, ...cached.filter(chapter => linked.has(chapter.id) && !freshIds.has(chapter.id))];
       // Read marks for a provider that keeps them itself come from the host; ours come from the
       // prefs store. Merge, so a chapter shows as read whichever of the two said so.
-      const local = new Set(
-        (await profile.store.listPrefs())
-          .filter((row) => String(row.key).startsWith("read:") && row.value === true)
-          .map((row) => String(row.key).slice(5)),
-      );
+      const freshFlags = await profile.store.chapterFlags(chapters);
       if (!current()) return;
+      linked = freshFlags.linked;
+      const local = freshFlags.read;
       chapters = chapters.map((chapter) => ({ ...chapter, read: chapter.read || local.has(chapter.id) }));
     } catch (e) {
       if (!current()) return;
@@ -208,11 +224,15 @@
     }
   }
 
+  function downloaded(chapter: Chapter): boolean {
+    return linked.has(chapter.id) || downloads.isDownloaded(chapter.id);
+  }
+
   const shown = $derived.by(() => {
     const needle = query.trim().toLowerCase();
     const list = chapters.filter((chapter) => {
       if (onlyUnread && chapter.read) return false;
-      if (onlyDownloaded && !downloads.isDownloaded(chapter.id)) return false;
+      if (onlyDownloaded && !downloaded(chapter)) return false;
       // The row is labelled `chapterTitle()`, which invents "Chapter 12" for a nameless chapter —
       // so the number on the row has to be findable by typing it.
       if (needle !== "" && !chapterTitle(chapter).toLowerCase().includes(needle)) return false;
@@ -228,10 +248,11 @@
    * `chapters[at the end]`, so on an ascending host one opened the newest chapter while the other
    * fetched the oldest.
    */
-  const opening = $derived(orderChapters(chapters, "oldest")[0] ?? null);
+  const readable = $derived(offline || onlyDownloaded ? chapters.filter(downloaded) : chapters);
+  const opening = $derived(orderChapters(readable, "oldest")[0] ?? null);
 
   /** The listed chapters a bulk download would actually queue. */
-  const downloadable = $derived(shown.filter((chapter) => !downloads.isDownloaded(chapter.id) && !downloads.inQueue(chapter.id)));
+  const downloadable = $derived(shown.filter((chapter) => !linked.has(chapter.id) && !downloads.isDownloaded(chapter.id) && !downloads.inQueue(chapter.id)));
 
   const unread = $derived(chapters.filter((chapter) => !chapter.read).length);
   /**
@@ -241,7 +262,7 @@
    * service list at chapter one. Unread chapters are not evidence, so they do not count.
    */
   const highestRead = $derived(highestReadChapter(chapters));
-  const next = $derived(position === null ? null : chapters.find((chapter) => chapter.id === position?.chapterId) ?? null);
+  const next = $derived(position === null ? null : readable.find((chapter) => chapter.id === position?.chapterId) ?? null);
 
   /** In flight: the seat spins, and a second tap cannot start a second write. */
   let saving = $state(false);
@@ -448,7 +469,9 @@
               Continue · {chapterTitle(next)}{position ? ` · p.${position.page + 1}` : ""}
             </button>
           {:else if opening !== null}
-            <button class="btn primary wide" onclick={() => startReading(seriesId, opening.id, embedded)}>Start reading</button>
+            <button class="btn primary wide" onclick={() => startReading(seriesId, opening.id, embedded)}>
+              {offline || onlyDownloaded ? `Read download · ${chapterTitle(opening)}` : "Start reading"}
+            </button>
           {/if}
           <div class="pair">
             <!-- In the library or not is the glyph and its tone: four cells alone, four cells with
@@ -471,7 +494,7 @@
                 </svg>
               {/if}
             </button>
-            {#if opening !== null}
+            {#if opening !== null && !downloaded(opening)}
               <button
                 class="btn icon"
                 aria-label={`Download ${chapterTitle(opening)}`}
@@ -603,7 +626,7 @@
                 <span class="name">
                   <span class="n">{chapterTitle(chapter)}</span>
                   <span class="sub">
-                    {[when(chapter), chapter.pageCount > 0 ? `${chapter.pageCount} pages` : "", downloads.isDownloaded(chapter.id) ? "downloaded" : ""]
+                    {[when(chapter), chapter.pageCount > 0 ? `${chapter.pageCount} pages` : "", linked.has(chapter.id) ? "linked download" : downloads.isDownloaded(chapter.id) ? "downloaded" : ""]
                       .filter(Boolean)
                       .join(" · ")}
                   </span>
@@ -621,6 +644,9 @@
                   >
                     ⋯
                   </button>
+                  {#if linked.has(chapter.id)}
+                    <span class="mini" title="Linked download" aria-label="Linked download" role="img">✓</span>
+                  {:else}
                   <button
                     class="mini"
                     aria-label={`Download ${chapterTitle(chapter)}`}
@@ -632,6 +658,7 @@
                   >
                     {downloads.isDownloaded(chapter.id) ? "⤓" : "↓"}
                   </button>
+                  {/if}
                 </span>
               </div>
             </li>
@@ -680,6 +707,7 @@
     {@const belowUnread = below.filter((row) => !row.read).length}
     <div class="menu">
       <button class="menu-item" onclick={() => startReading(seriesId, chapter.id, embedded)}>Read</button>
+      <OpenChapter id={chapter.id} />
       {#if chapter.read}
         <button class="menu-item" onclick={() => void setRead(chapter, false)}>Mark unread</button>
       {:else}
@@ -697,9 +725,11 @@
           Mark this and the {belowUnread - (chapter.read ? 0 : 1)} below read
         </button>
       {/if}
+      {#if !linked.has(chapter.id)}
       <button class="menu-item" disabled={busy} onclick={() => toggleDownload(chapter)}>
         {downloads.isDownloaded(chapter.id) ? "Delete download" : "Download"}
       </button>
+      {/if}
     </div>
   {/if}
 </Sheet>

@@ -27,13 +27,32 @@ test("split collapses only while narrow, then returns without changing the prefe
 
 test("only explicit pane-choice controls write the saved pane preference", () => {
   const writes = [...shellSource.matchAll(/settings\.set\(\s*["']libraryPane["']/g)];
-  assert.equal(writes.length, 3, "the shell owns the three pane choices");
+  assert.equal(writes.length, 2, "the rail and phone picker own the preference");
+  assert.ok(shellSource.includes('{#each ["single", "split", "three"]'));
   assert.equal(
     [...librarySource.matchAll(/settings\.set\(\s*["']libraryPane["']/g)].length,
     0,
     "the library draws no pane control of its own",
   );
-  // And the control exists only while the library is the page: it is the shelf's shape, not a
-  // standing app setting.
-  assert.match(shellSource, /const paneSwap = \$derived\(active === "library"\)/);
+  for (const name of ["library", "browse", "source", "search", "history"]) {
+    assert.ok(shellSource.split("const paneSwap =")[1].split("\n")[0].includes(JSON.stringify(name)));
+  }
+  assert.match(shellSource, /settings.set\("historyPane"/);
+});
+
+test("stacking shares the last column, retaining the shelf when it fits", () => {
+  const options = { pane: "three", stacked: true };
+  const wide = libraryLayout(1200, 900, options);
+  assert.equal(wide.stack, true);
+  assert.ok(wide.thirdWidth >= 420);
+  assert.equal(wide.detailWidth, wide.thirdWidth);
+  assert.equal(wide.gridWidth + wide.detailWidth, libraryLayout(1200, 900, {pane: "single"}).gridWidth);
+  for (const pane of ["split", "three"]) {
+    const narrow = libraryLayout(390, 844, { ...options, pane });
+    assert.equal(narrow.mode, "split");
+    assert.equal(narrow.gridWidth, narrow.detailWidth);
+    assert.equal(narrow.thirdWidth, 0);
+  }
+  assert.equal(libraryLayout(390, 844, { ...options, pane: "single" }).stack, false);
+  assert.equal(libraryLayout(1200, 480, options).stack, false);
 });

@@ -27,11 +27,25 @@
   import { generations } from "../lib/latest";
   import { go, pathTo } from "../lib/nav";
 
+  import PaneLayout from "../components/PaneLayout.svelte";
+  import PaneReader from "../components/PaneReader.svelte";
+  import { libraryLayout } from "../lib/layout-modes";
+  import { readerPane } from "../state/reader-pane.svelte";
+  import { viewport } from "../lib/layout.svelte";
   interface Props {
     sourceId: string;
     embedded?: boolean;
+    onseries?: (id: string) => void;
   }
-  let { sourceId, embedded = false }: Props = $props();
+  let { sourceId, embedded = false, onseries }: Props = $props();
+  const layout = $derived(libraryLayout(viewport.width, viewport.height, {
+    pane: embedded ? "single" : settings.libraryPane, stacked: settings.stackedPanes,
+    splitRatio: settings.splitRatio, splitRatio3: settings.splitRatio3, detailShare: settings.detailShare,
+  }));
+  const split = $derived(layout.mode === "split");
+  $effect(() => {
+    if (split) return readerPane.showsPane();
+  });
 
   /**
    * A tap outside an opened item closes it.
@@ -42,7 +56,7 @@
    * which is where the reader is actually reading.
    */
   $effect(() => {
-    if (expandedId === null) return;
+    if (split || expandedId === null) return;
     const onTap = (event: PointerEvent): void => {
       const target = event.target;
       if (!(target instanceof Element)) return;
@@ -381,7 +395,7 @@
 </script>
 
 {#if visibility.sourceAllowed(sourceId)}
-<section class="view" class:embedded>
+<section class="view" class:embedded class:wide={split}>
   <div class="pin">
   <header class="bar">
     {#if !embedded}
@@ -498,18 +512,37 @@
   {/if}
 
   <!-- A tap exposes this item's issues in the result grid, not a menu hiding the contents. -->
+  <PaneLayout {layout}>
+  {#snippet children()}
   <SeriesGrid
     series={visibleItems}
     cover={132}
     view={settings.libraryView}
     titlePlacement={settings.browseTitle}
+    preferredColumns={settings.browseColumns}
     rowStyle={settings.rowStyle}
     empty={emptyText}
-    expandAfter={visibleExpanded}
-    expanded={issuePanel}
+    expandAfter={split ? null : visibleExpanded}
+    expanded={split ? null : issuePanel}
     onlongpress={(series) => (actions = series)}
-    onpick={(series) => { expandedId = expandedId === series.id ? null : series.id; }}
+    onpick={(series) => {
+      if (onseries) return onseries(series.id);
+      if (split && !layout.thirdWidth) readerPane.close();
+      expandedId = expandedId === series.id ? null : series.id;
+    }}
   />
+  {/snippet}
+  {#snippet detail()}
+    {#if readerPane.open && !layout.thirdWidth}
+      <PaneReader />
+    {:else if visibleExpanded}
+      {@render issuePanel()}
+    {:else}
+      <p class="hint">Pick a title to see its chapters.</p>
+    {/if}
+  {/snippet}
+  {#snippet third()}<PaneReader />{/snippet}
+  </PaneLayout>
   {#snippet issuePanel()}
     {#if visibleExpanded !== null}
       <div class="issue-panel">
@@ -522,7 +555,7 @@
     item itself. Both leave the page where it is; neither is a button at the top of the panel that you
     have to scroll back to.
   -->
-  {#if visibleExpanded !== null}
+  {#if !split && visibleExpanded !== null}
     <CollapseFloat oncollapse={() => (expandedId = null)} />
   {/if}
   <SeriesActions series={actions && visibility.allows(actions) ? actions : null} onclose={() => (actions = null)} ondetails={(series) => go(pathTo("series", series.id))} />
@@ -630,6 +663,7 @@
     padding-right: var(--view-pad-x) !important;
   }
 
+  .view.wide { max-width: none; }
   .view.embedded {
     max-width: none;
     padding-top: var(--s3);

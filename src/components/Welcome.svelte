@@ -1,6 +1,6 @@
 <script lang="ts">
   /**
-   * The first run — three doors, and the sentence that answers "what is this app for".
+   * The first run — four doors, and the sentence that answers "what is this app for".
    *
    * App Store review reads the first screen before it reads anything else, so the first screen says
    * what the app is *not*: it ships no comics and no list of sites. The three things it does do are
@@ -33,6 +33,11 @@
     </p>
 
     <div class="doors">
+      <button class="door" onclick={() => done(() => go("/backup"))}>
+        <p class="door-name">Restore a backup</p>
+        <p class="door-hint">Bring your library from HardlyTracking, Mihon or Komikku.</p>
+        <span class="door-go">Backup &amp; restore →</span>
+      </button>
       <div class="door">
         <p class="door-name">Files on this device</p>
         <p class="door-hint">CBZ, CBR or PDF you bought and downloaded. No server, no network.</p>
@@ -62,7 +67,7 @@
     inset: 0;
     z-index: 40;
     display: flex;
-    align-items: center;
+    align-items: safe center;
     justify-content: center;
     padding: calc(var(--safe-t) + 16px) var(--pad-x) calc(var(--safe-b) + 16px);
     background: var(--bg);

@@ -25,7 +25,10 @@
   import { chapterLabel, seriesLabel } from "../lib/titles";
   import { settings } from "../state/settings.svelte";
   import { viewport } from "../lib/layout.svelte";
-  import { paneMode, paneRatio, squeezed } from "../lib/view-options";
+  import PaneLayout from "../components/PaneLayout.svelte";
+  import PaneReader from "../components/PaneReader.svelte";
+  import { libraryLayout } from "../lib/layout-modes";
+  import { readerPane } from "../state/reader-pane.svelte";
   import { categories } from "../state/categories.svelte";
   import { sourceMarks } from "../state/source-marks.svelte";
   import { contextOf, isHidden, sourceKeyOf } from "../lib/marks";
@@ -45,7 +48,7 @@
     chapterName: string;
   }
 
-  let rows = $state<Row[]>([]);
+  let rows = $state.raw<Row[]>([]);
   /** How many entries the log holds. The list is capped, so it cannot be `rows.length`. */
   let total = $state(0);
   let loading = $state(true);
@@ -106,7 +109,8 @@
         error = "Those entries are hidden by a privacy mark now — unhide the source to remove them.";
         return;
       }
-      await library.removeHistoryEntries(ids);
+      const titles = new Set(shown.filter(row => ids.includes(row.chapterId)).map(row => row.seriesId));
+      await library.removeTitleHistory(titles);
       const removed = new Set(ids);
       rows = rows.filter((row) => !removed.has(row.chapterId));
       selected = new Set([...selected].filter((id) => !removed.has(id)));
@@ -119,10 +123,16 @@
   /** The row shown in the detail pane when there is one. */
   let picked = $state<string | null>(null);
 
-  const mode = $derived(paneMode(settings.historyPane, viewport.width));
-  const isSqueezed = $derived(squeezed(settings.historyPane, viewport.width));
-  const ratio = $derived(paneRatio(settings.splitRatio, viewport.width));
 
+  const layout = $derived(libraryLayout(viewport.width, viewport.height, {
+    pane: settings.historyPane, stacked: settings.stackedPanes,
+    splitRatio: settings.splitRatio, splitRatio3: settings.splitRatio3, detailShare: settings.detailShare,
+  }));
+  const mode = $derived(layout.mode);
+  const isSqueezed = $derived(mode === "single" && ["split", "three"].includes(settings.historyPane));
+  $effect(() => {
+    if (mode === "split" && !selecting) return readerPane.showsPane();
+  });
   /**
    * The source as a reader names it, never as the runtime spells it.
    *
@@ -205,6 +215,7 @@
     if (selecting) { toggleSelected(row.chapterId); return; }
     if (revealed !== null) { revealed = null; return; }
     if (mode === "split") {
+      if (!layout.thirdWidth) readerPane.close();
       picked = row.chapterId;
       return;
     }
@@ -215,32 +226,26 @@
     // Cleared, pruned or partly deleted elsewhere — the settings panel does all three — so the list
     // reads again instead of keeping rows and a count that no longer exist.
     void library.historyClearedAt;
+    void library.library;
     void load();
   });
 
+  let loadGeneration = 0;
   async function load(): Promise<void> {
+    const generation = ++loadGeneration;
     const store = library.profile?.store;
     if (store === undefined) return;
     loading = true;
     error = null;
     try {
-      const [history, series, positions, allChapters, mappings, count] = await Promise.all([
-        store.listHistory(200),
-        store.listSeries(),
-        store.listPositions(),
-        store.listAllChapters(),
-        // A `mihon:` title's source is only knowable from its mapping.
-        store.listMappings(),
-        // The list is capped, so the page cannot count what it did not ask for.
-        store.countHistory(),
-      ]);
+      const { history, series, positions, chapterRows, mappings, progress, count } = await store.recentTitles();
+      if (generation !== loadGeneration) return;
       total = count;
-      // The whole mapping, not just the source id: a migrated title is governed by the source it
-    // reads from now, and only the mapping knows which one that is.
-    mappedSource = new Map(mappings.map((row) => [row.seriesId, { provider: row.provider, sourceId: row.sourceId }]));
-      const byId = new Map(series.map((row) => [row.id, row]));
-      const positionOf = new Map(positions.map((row) => [row.chapterId, row.page]));
-      const chapterNames = new Map(allChapters.map((chapter) => [chapter.id, chapter.name]));
+      mappedSource = new Map(mappings.map(row => [row.seriesId, { provider: row.provider, sourceId: row.sourceId }]));
+      const byId = new Map(series.map(row => [row.id, row]));
+      const positionOf = new Map(progress.map(row => [row.chapterId, row.page]));
+      for (const row of positions) positionOf.set(row.chapterId, row.page);
+      const chapterNames = new Map(chapterRows.map(row => [row.id, row.name]));
       rows = history.map((row) => ({
         seriesId: row.seriesId,
         chapterId: row.chapterId,
@@ -255,10 +260,11 @@
     } catch (problem) {
       // A failed read is not an empty log. The rows keep what they had and the page says what
       // happened, instead of drawing "Nothing read yet" over a log that is still there.
+      if (generation !== loadGeneration) return;
       error = problem instanceof Error ? problem.message : String(problem);
       return;
     } finally {
-      loading = false;
+      if (generation === loadGeneration) loading = false;
     }
 
     // Rows for series that are not in the library get their names from the titles we have seen
@@ -277,6 +283,7 @@
             // A dead source must not empty the list: the rows keep their placeholder.
           }
         }
+        if (generation !== loadGeneration) return;
         rows = rows.map((row) =>
           row.seriesId === seriesId
             ? {
@@ -300,18 +307,15 @@
    * The row is dropped, not greyed: a hidden shelf that still fills History has not been hidden, it
    * has been labelled.
    */
-  const shown = $derived(
-    rows.filter((row) => (!privacy.locked || (categories.loaded && sourceMarks.loaded)) &&
-      !isHidden(
-        { id: row.seriesId, categoryIds: row.categoryIds },
-        contextOf({
-          categories: categories.items,
-          sources: sourceMarks.marks,
-          sourceOf: (seriesId: string) => sourceKeyOf(seriesId, mappedSource.get(seriesId)),
-        }),
-      ),
-    ),
-  );
+  const shown = $derived.by(() => {
+    if (privacy.locked && (!categories.loaded || !sourceMarks.loaded)) return [];
+    const context = contextOf({
+      categories: categories.items,
+      sources: sourceMarks.marks,
+      sourceOf: (seriesId: string) => sourceKeyOf(seriesId, mappedSource.get(seriesId)),
+    });
+    return rows.filter(row => !isHidden({ id: row.seriesId, categoryIds: row.categoryIds }, context));
+  });
 
   const selectedIds = $derived(selectedHistoryIds(selected, shown));
 
@@ -330,6 +334,7 @@
   }
 
   function ago(at: number): string {
+    if (at <= 0) return "Date unknown";
     const minutes = Math.floor((Date.now() - at) / 60_000);
     if (minutes < 1) return "just now";
     if (minutes < 60) return `${minutes} min ago`;
@@ -339,7 +344,7 @@
   }
 </script>
 
-<section class="view">
+<section class="view" class:wide={mode === "split"}>
   <div class="pin">
   <header class="top">
     <div class="headline">
@@ -405,14 +410,15 @@
   {:else if shown.length === 0}
     <div class="blank">
       <p class="blankline">Nothing read yet.</p>
-      <p class="blanksub">Chapters you open land here, newest first, with the page you stopped on.</p>
+      <p class="blanksub">Each title appears once, with your latest chapter and page.</p>
       <button class="btn primary" onclick={() => go("/library")}>Go to the library</button>
     </div>
   {:else}
     {#if isSqueezed}
       <p class="squeeze">Two panes need a wider window — showing one until there is room.</p>
     {/if}
-    <div class="panes" class:split={mode === "split" && !selecting} style:--ratio={ratio}>
+    <PaneLayout {layout} disabled={selecting}>
+    {#snippet children()}
     {#each groups as group (group.label)}
       <section class="group">
         <h2>{group.label}</h2>
@@ -470,7 +476,11 @@
       </section>
     {/each}
 
-    {#if mode === "split" && pickedRow !== null && !selecting}
+    {/snippet}
+    {#snippet detail()}
+    {#if readerPane.open && !layout.thirdWidth}
+      <PaneReader />
+    {:else if pickedRow !== null}
       <aside class="detail" aria-label="Selected entry">
         <div class="dcover">
           <Cover series={{ title: pickedRow.title, cover: pickedRow.cover }} size="hero" />
@@ -482,7 +492,7 @@
           <div><dt>Last read</dt><dd>{ago(pickedRow.at)}</dd></div>
           <div><dt>Source</dt><dd>{sourceLabel(pickedRow.seriesId)}</dd></div>
         </dl>
-        <button class="btn primary" onclick={() => go(pathTo("read", pickedRow.seriesId, pickedRow.chapterId))}>
+        <button class="btn primary" onclick={() => readerPane.show(pickedRow.seriesId, pickedRow.chapterId)}>
           Continue reading
         </button>
         <!-- The other two things a history row is for: go to the title, or file it. -->
@@ -494,11 +504,13 @@
         </div>
       </aside>
     {/if}
-    </div>
+    {/snippet}
+    {#snippet third()}<PaneReader />{/snippet}
+    </PaneLayout>
     {#if total > rows.length}
       <!-- The list asks for the newest 200 so a long log does not become a thousand rows; saying
            so is the difference between "this is your history" and "this is the first page". -->
-      <p class="hint truncation">Showing the newest {rows.length} of {total} entries.</p>
+      <p class="hint truncation">Showing the newest {rows.length} of {total} titles.</p>
     {/if}
   {/if}
 </section>
@@ -509,7 +521,7 @@
 </Sheet>
 
 <Sheet open={pending.length > 0} title="Remove reading history?" onclose={() => { if (!removing) { pending = []; error = null; } }}>
-  <p>Remove {pending.length} {pending.length === 1 ? "entry" : "entries"} and their reading sessions? Progress, read marks, bookmarks and downloads will stay.</p>
+  <p>Remove all chapter history and reading sessions for {pending.length} {pending.length === 1 ? "title" : "titles"}? Progress, read marks, bookmarks and downloads will stay.</p>
   {#if error}<p class="banner" role="alert">{error}</p>{/if}
   <div class="selection-actions">
     <button class="btn" disabled={removing} onclick={() => { pending = []; error = null; }}>Cancel</button>
@@ -518,7 +530,7 @@
 </Sheet>
 
 <style>
-  .entry { position: relative; overflow: hidden; border-radius: var(--r2); }
+  .entry { content-visibility: auto; contain-intrinsic-size: auto 58px; position: relative; overflow: hidden; border-radius: var(--r2); }
   .entry .row { background: var(--surface); transition: transform 160ms ease; }
   .entry.revealed .row { transform: translateX(-246px); }
   /* Three actions, one gesture: pin, file it, forget it. 82 px each is a full thumb target. */
@@ -533,16 +545,7 @@
   .privacy-note { font-size: var(--t-sm); color: var(--text-2); margin-bottom: var(--s3); }
   .selection-actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s2); margin-block: var(--s3); }
   @media (prefers-reduced-motion: reduce) { .entry .row { transition: none; } }
-  .panes.split {
-    display: grid;
-    grid-template-columns: minmax(0, calc(var(--ratio) * 100% - 12px)) minmax(0, 1fr);
-    gap: 24px;
-    align-items: start;
-  }
-
-  .panes.split .rows {
-    min-width: 0;
-  }
+  .view.wide { max-width: none; }
 
   .detail {
     position: sticky;

@@ -198,8 +198,8 @@ test("a backup becomes the app's own document", async () => {
   assert.equal(doc.progress[0].total, 0);
   assert.equal(doc.positions.length, 1);
   assert.equal(doc.positions[0].seriesId, seriesId);
-  assert.equal(doc.positions[0].chapterId, chapterIdOf(manga, "/chapter/a1"));
-  assert.equal(doc.positions[0].page, 12);
+  assert.equal(doc.positions[0].chapterId, chapterIdOf(manga, "/chapter/a2"));
+  assert.equal(doc.positions[0].page, 0);
 
   // History is newest first, as the app's own list is.
   assert.equal(doc.history.length, 2);
@@ -221,6 +221,7 @@ test("a backup becomes the app's own document", async () => {
   // Nothing from another app's settings, and no APK, ever.
   assert.deepEqual(doc.preferences.map(({ key, value }) => ({ key, value })), [
     { key: `mihonSource:${BIG_SOURCE}`, value: "MangaDex" },
+    { key: `mihonBookmark:dalvik:ch:${BIG_SOURCE}:/chapter/a2`, value: true },
   ]);
   assert.equal(doc.extensions.length, 0);
 });
@@ -254,4 +255,13 @@ test("resume follows reading history when chapter fetch order disagrees", () => 
   const doc = toDocument(backup, { device: "test" });
   assert.equal(doc.positions[0].chapterId, chapterIdOf(manga, manga.chapters[0].url));
   assert.equal(doc.positions[0].page, 12);
+});
+
+test("duplicate and undated reads never displace the latest dated chapter", () => {
+  const backup = sample();
+  const manga = backup.mangas[0];
+  manga.history.push({url: "/chapter/a2", lastRead: 1000}, {url: "/old", lastRead: 0});
+  const doc = toDocument(backup, {device: "phone", at: 1900000000000});
+  assert.deepEqual(doc.history.map(row => row.at), [1700000900000, 1700000000000, 0]);
+  assert.equal(doc.positions[0].chapterId, doc.history[0].chapterId);
 });

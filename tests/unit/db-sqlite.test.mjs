@@ -140,3 +140,14 @@ test("the library is still there when the app opens it again", async () => {
     rmSync(directory, { recursive: true, force: true });
   }
 });
+
+test("bulk restore and lookup span multiple SQL batches and preserve updates", async () => {
+  await withDatabase(async db => {
+    const rows = Array.from({length: 1001}, (_, i) => ({id: String(i), title: "Title " + i}));
+    await db.putMany("series", [...rows, {id:"0", title:"Last"}]);
+    const found = await db.getMany("series", [...rows.map(r => r.id), "missing"]);
+    assert.equal(found.length, rows.length);
+    assert.equal(found.find(r => r.id === "0").title, "Last");
+    assert.deepEqual(await db.getMany("series", []), []);
+  });
+});

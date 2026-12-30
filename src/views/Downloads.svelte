@@ -333,13 +333,13 @@
   <details class="paste" open={reports.length > 0 || paste !== ""}>
     <summary>Add from a link</summary>
     <p class="phint">
-      Paste links — Internet Archive items, or pages from a source you have installed (BatCave, and anything else
-      that publishes one). Each one is found and queued.
+      Paste links — Internet Archive items, or pages from a source you have installed. Each one is found and
+      queued.
     </p>
     <textarea
       bind:value={paste}
       rows="2"
-      placeholder="https://archive.org/details/…&#10;https://batcave.biz/comic/…"
+      placeholder="https://archive.org/details/…"
       aria-label="Links to download"
     ></textarea>
     <div class="prow">

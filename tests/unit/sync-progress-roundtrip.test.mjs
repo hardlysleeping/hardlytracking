@@ -19,6 +19,7 @@ import { parseSync, serializeSync } from "../../src/lib/sync/document.ts";
 /** The narrowest store `documentFromStore` can be handed: one series, no chapters, one position. */
 function storeWith(progress) {
   return {
+    listKnownSeries: async () => [],
     listSeries: async () => [{ id: "archive:a", provider: "archive", title: "A", categoryIds: [] }],
     listChapters: async () => [],
     listProgress: async () => progress,
@@ -56,4 +57,14 @@ test("an entry that cannot be identified is refused by name", () => {
   };
   // The identity is still required: only the hint became optional.
   assert.throws(() => parseSync(JSON.stringify(body)), /progress\[0\] has no chapterId/);
+});
+
+test("export keeps imported history titles outside the library without duplicating favorites", async () => {
+  const store = storeWith([]);
+  store.listKnownSeries = async () => ["archive:a","archive:b"].map(id => ({
+    id, imported: {id, title: id, provider: "archive", categoryIds: []},
+  }));
+  const doc = await documentFromStore(store, { device: "test" });
+  const {series} = parseSync(serializeSync(doc));
+  assert.deepEqual(series.map(row => [row.id, row.favorite ?? true]), [["archive:a",true],["archive:b",false]]);
 });

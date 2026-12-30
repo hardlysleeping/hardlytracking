@@ -2,15 +2,13 @@
   /**
    * The cover grid, in three densities, and the one place a series tile is drawn.
    *
-   * Columns are `auto-fill` over a minimum cover width, so the count is a consequence of the
-   * space — never "two columns on a phone". The same component draws a source's results, the
-   * library, and the left pane of a desktop split.
+   * Auto uses the minimum cover width. An explicit preference follows the available pane width.
    */
-  import type { Snippet } from "svelte";
+  import { tick, type Snippet } from "svelte";
   import type { Series } from "../api/source";
   import type { Badge } from "../lib/library/badges";
   import Cover from "./Cover.svelte";
-  import { browseMode, knownSize, rowStyleOf, type RowStyle } from "../lib/browse-display";
+  import { browseMode, fittedColumns, knownSize, rowStyleOf, type GridTitle, type RowStyle } from "../lib/browse-display";
   import { go, pathTo } from "../lib/nav";
   import { startReading } from "../state/reader-pane.svelte";
   import { clampText } from "../lib/clamp-text";
@@ -83,7 +81,8 @@
      * Only the grid reads this. A row or a card has room for its words and always shows them beside
      * or below the cover — moving a title onto a 42 px list thumbnail would make it unreadable.
      */
-    titlePlacement?: "below" | "overlay";
+    titlePlacement?: GridTitle;
+    preferredColumns?: number;
     /**
      * The shape of a `row`. Three candidates are shipped so the owner can use each of them and keep
      * one; `lib/browse-display` holds the list, the menu is in `BrowseDisplay`.
@@ -111,6 +110,7 @@
     expandAfter = null,
     expanded = null,
     titlePlacement = "below",
+    preferredColumns = 0,
     rowStyle = "line",
   }: Props = $props();
 
@@ -140,6 +140,7 @@
   let host = $state<HTMLElement | null>(null);
   let scrollTop = $state(0);
   let viewportHeight = $state(0);
+  let gridWidth = $state(0);
   let columns = $state(1);
   let rowHeight = $state(0);
 
@@ -170,7 +171,9 @@
     let frame: number | null = null;
     const read = (): void => {
       frame = null;
-      scrollTop = documentScrolled ? (globalThis.scrollY ?? 0) : root.scrollTop;
+      // The grid starts below the header, Continue and filters. Count only its own scrolled rows.
+      const top = documentScrolled ? 0 : root.getBoundingClientRect().top;
+      scrollTop = Math.max(0, top - el.getBoundingClientRect().top);
       viewportHeight = documentScrolled ? globalThis.innerHeight ?? 0 : root.clientHeight;
     };
     const onScroll = (): void => {
@@ -185,6 +188,7 @@
       measureRows(el);
     });
     resize.observe(root);
+    resize.observe(el);
     return () => {
       root.removeEventListener("scroll", onScroll);
       resize.disconnect();
@@ -196,6 +200,8 @@
   $effect(() => {
     void view;
     void cover;
+    void titlePlacement;
+    void fitted;
     const el = host;
     if (el === null) return;
     void Promise.resolve().then(() => {
@@ -204,6 +210,7 @@
   });
 
   const mode = $derived(browseMode(view));
+  const fitted = $derived(fittedColumns(mode, preferredColumns, gridWidth));
 
   /** Windowing is for shelves where creating every tile is the cost; a card's height is not uniform. */
   const windowed = $derived(series.length > WINDOW_MIN && mode !== "card" && rowHeight > 0);
@@ -221,6 +228,37 @@
   );
 
   const drawn = $derived(windowed ? series.slice(win.start, win.end) : series.slice(0, drawnCount));
+
+  let jumpRequest = 0;
+
+  /** Jump directly to a virtual row, or measure a real tile for variable-height cards. */
+  export async function jumpTo(index: number, inset: number): Promise<void> {
+    const request = ++jumpRequest;
+    const el = host;
+    const root = scrollRoot(el);
+    if (!el || !root || index < 0 || index >= series.length) return;
+    if (!windowed && index >= drawnCount) {
+      drawnCount = Math.min(series.length, index + FIRST_DRAW);
+      await tick();
+      if (el !== host || request !== jumpRequest) return;
+    }
+    const top = root === document.documentElement ? 0 : root.getBoundingClientRect().top;
+    const target = windowed
+      ? el.getBoundingClientRect().top + Math.floor(index / columns) * rowHeight
+      : el.children[index]?.getBoundingClientRect().top;
+    if (target === undefined) return;
+    root.scrollBy({ top: target - top - inset, behavior: "instant" });
+    if (windowed) return;
+
+    // Cards entering view replace their intrinsic placeholder heights with real ones.
+    // Align again after layout, unless another letter has already taken over.
+    for (let frame = 0; frame < 4; frame++) {
+      await new Promise<void>(resolve => requestAnimationFrame(() => resolve()));
+      if (request !== jumpRequest || el !== host || !el.children[index]) break;
+      const delta = el.children[index].getBoundingClientRect().top - top - inset;
+      if (Math.abs(delta) > 1) root.scrollBy({ top: delta, behavior: "instant" });
+    }
+  }
 
   $effect(() => {
     if (windowed) return;
@@ -240,7 +278,7 @@
   });
 
   const overlaid = $derived(titlePlacement === "overlay" && mode === "grid");
-  /** A title laid over the cover: only in the grid, and only when the reader asked for it. */
+  const hiddenTitle = $derived(titlePlacement === "hidden" && mode === "grid");
 
   let pressTimer: ReturnType<typeof setTimeout> | null = null;
   /** The tile under a held finger, and whether that hold has turned into a drag. */
@@ -362,7 +400,12 @@
   <p class="empty">{empty}</p>
 {:else}
   <div class="browse-rail">
-  <div class="set {mode}" bind:this={host} class:overtitle={overlaid} class:compact={view === "compact"} class:row-line={mode === "row" && row === "line"} class:row-preview={mode === "row" && row === "preview"} class:row-table={mode === "row" && row === "table"} style:--cover="{cover}px">
+  <div class="set {mode}" bind:this={host} bind:clientWidth={gridWidth}
+    class:explicit={fitted > 0}
+    class:windowed
+    style:--columns={fitted}
+    class:overtitle={overlaid || hiddenTitle}
+    class:compact={view === "compact"} class:row-line={mode === "row" && row === "line"} class:row-preview={mode === "row" && row === "preview"} class:row-table={mode === "row" && row === "table"} style:--cover="{cover}px">
     <!-- The rows above the window are missing, not gone: this spacer holds their height so the
          scrollbar, the scroll offset and a drag are the same as a shelf that drew every tile. -->
     {#if win.padTop > 0}
@@ -397,7 +440,7 @@
         data-series-id={item.id}
       >
           <div class="art">
-            <Cover series={item} />
+            <Cover series={item} hideFallbackTitle={hiddenTitle} />
             <!-- A row states its unread count at the trailing edge, where it lines up down the
                  column; a pill over a 42 px thumbnail covered the artwork to say the same thing. -->
             {#if mode !== "row" && pillsFor(item).length > 0}
@@ -432,14 +475,13 @@
               <span class="over-title" use:clampText={{ lines: 2, text: item.title }}></span>
             {/if}
           </div>
+        {#if !overlaid && !hiddenTitle}
         <span class="meta">
           <!--
             Same reason as the cover title above: the CSS clamp is dead under Chromium, so the line
             count is enforced here — two lines in a grid or a card, one in a row.
           -->
-          {#if !overlaid}
-            <span class="title" use:clampText={{ lines: mode === "row" ? 1 : 2, text: item.title }}></span>
-          {/if}
+          <span class="title" use:clampText={{ lines: mode === "row" ? 1 : 2, text: item.title }}></span>
           {#if mode === "row"}
             <!--
               A row says four things and no more: who made it, what it is, how much of it is here,
@@ -470,6 +512,7 @@
             {#if mode === "card" && item.description}<span class="description">{item.description}</span>{/if}
           {/if}
         </span>
+        {/if}
         {#if mode === "row" && row !== "table"}
           <!-- The numbers come out to the trailing edge, where a list puts its duration: they line
                up down the column instead of ragging with the length of each blurb. -->
@@ -493,6 +536,7 @@
         -->
         <button
           class="open"
+          title={hiddenTitle ? item.title : undefined}
           aria-label={selection === null ? item.title : `${selection.has(item.id) ? "Deselect" : "Select"} ${item.title}`}
           aria-pressed={selection === null ? undefined : selection.has(item.id)}
           onclick={(event) => pick(item, win.start + index, event)}
@@ -519,19 +563,8 @@
 
 <style>
   .browse-rail { min-width:0; max-width:100%; }
-  /* The count is the width's answer: as many covers as fit at the chosen size. A column count set
-     by hand drew two enormous tiles on a wide window and cut every title to a stub. */
-  /* A card is the "tell me about it" layout, not a page: tight padding, a smaller cover and two
-     lines of description leave the information and drop the air around it. */
-  /* The card view follows the slider, like the grid: `auto-fit minmax(200px,1fr)` invented its
-     own column count, and a 132 px centred cover left a band of empty surface on both sides. */
-  /* Cards fit themselves: as many as the width holds at a readable card size, and each one takes
-     the leftover so the row ends flush. No column count to set, no half-empty last row. */
   .set.card {
     display: grid;
-    /* A card is a card, not a sheet: it may grow to a comfortable width and no further, so ten
-       of them are ten cards rather than three stretched ones. The leftover is spent on the gaps,
-       which keeps the last column flush with the shelf above it. */
     grid-template-columns: repeat(auto-fill, minmax(min(100%, 240px), 1fr));
     gap: 8px;
   }
@@ -567,6 +600,13 @@
     grid-template-columns: repeat(auto-fill, minmax(calc(var(--cover) * 0.72), 1fr));
     gap: var(--s2) var(--s1);
   }
+  .set.explicit {
+    grid-template-columns: repeat(var(--columns), minmax(0, 1fr));
+    column-gap: 8px;
+  }
+  /* Virtual rows already omit distant tiles. Measure real covers when the column count changes. */
+  .set.grid.windowed .tile { content-visibility: visible; }
+  .set.grid .title { min-height: 2.6em; }
   /* Rows butt against each other and are separated by a hairline, the way a list is: a gap between
      rounded rows turns a list of fifty into fifty cards. */
   .set.row {

@@ -32,7 +32,8 @@
   import { viewport } from "../lib/layout.svelte";
   import { libraryLayout } from "../lib/layout-modes";
   import { readerPane, startReading } from "../state/reader-pane.svelte";
-  import Reader from "./Reader.svelte";
+  import PaneLayout from "../components/PaneLayout.svelte";
+  import PaneReader from "../components/PaneReader.svelte";
   import {
     detailsCacheKey,
     isFresh,
@@ -290,6 +291,7 @@
       toggleSelect(series.id);
       return;
     }
+    if (!layout.thirdWidth) readerPane.close();
     shown = series;
     detailed = details.get(series.id) ?? null;
     detailError = "";
@@ -559,7 +561,7 @@
       collectionCount: 0,
       splitRatio: settings.splitRatio,
       detailShare: settings.detailShare,
-      pane: settings.libraryPane,
+      pane: settings.libraryPane, stacked: settings.stackedPanes, splitRatio3: settings.splitRatio3,
     }),
   );
   const split = $derived(layout.mode === "split");
@@ -763,7 +765,8 @@
 
   <BrowseDisplay />
 
-  <div class="stage" class:panes={split}>
+  <PaneLayout {layout}>
+    {#snippet children()}
     <div class="results">
       {#if notice !== ""}
         <p class="notice" role="status">{notice}</p>
@@ -800,8 +803,9 @@
               series={block.items}
               cover={116}
               view={settings.libraryView}
-    titlePlacement={settings.browseTitle}
-    rowStyle={settings.rowStyle}
+              titlePlacement={settings.browseTitle}
+              preferredColumns={settings.browseColumns}
+              rowStyle={settings.rowStyle}
               sizes={fileSizes}
               empty=""
               current={shown?.id ?? null}
@@ -820,29 +824,18 @@
       {/each}
     </div>
 
-    {#if split}
-      <aside
-        class="detail"
-        class:reading={openChapter !== null}
-        style:width={`${layout.detailWidth}px`}
-        aria-label={openChapter === null ? "Details" : "Reader"}
-      >
-        {#if openChapter !== null}
-          <Reader
-            pane
-            seriesId={openChapter.seriesId}
-            chapterId={openChapter.chapterId}
-            onclose={() => readerPane.close()}
-            onnavigate={(id) => readerPane.replace(id)}
-          />
-        {:else if record !== null}
-          {@render detailCard()}
-        {:else}
-          <p class="hint">Pick a result to see it here. The list keeps its place.</p>
-        {/if}
-      </aside>
-    {/if}
-  </div>
+    {/snippet}
+    {#snippet detail()}
+      {#if openChapter !== null && !layout.thirdWidth}
+        <PaneReader />
+      {:else if record !== null}
+        {@render detailCard()}
+      {:else}
+        <p class="hint">Pick a result to see it here.</p>
+      {/if}
+    {/snippet}
+    {#snippet third()}<PaneReader />{/snippet}
+  </PaneLayout>
 
   <SeriesActions
     series={actions && visibility.allows(actions) ? actions : null}
@@ -874,28 +867,6 @@
   /* Side by side, the results are a column of their own rather than a page: the reading measure
      stops applying and the pane gets the width it was given. */
   .view.wide { max-width: none; }
-
-  .stage.panes {
-    display: flex;
-    align-items: flex-start;
-    gap: var(--s3);
-  }
-  .stage.panes .results { flex: 1; min-width: 0; }
-  .stage.panes .detail {
-    flex: none;
-    position: sticky;
-    top: var(--s4);
-    max-height: calc(100dvh - var(--s4) * 2);
-    overflow-y: auto;
-    box-sizing: border-box;
-    border-left: 1px solid var(--line);
-    padding-left: var(--s3);
-  }
-  .stage.panes .detail.reading {
-    height: calc(100dvh - var(--s4) * 2);
-    padding: 0;
-    overflow: hidden;
-  }
 
   .bar {
     display: flex;

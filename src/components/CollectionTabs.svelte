@@ -25,8 +25,10 @@
     selected: string | null;
     onselect: (id: string | null) => void;
     onedit: () => void;
+    top: number;
+    height?: number;
   }
-  let { categories, visible, selected, onselect, onedit }: Props = $props();
+  let { categories, visible, selected, onselect, onedit, top, height = $bindable(0) }: Props = $props();
 
   const safeVisible = $derived(visible.filter((c) => !privacy.locked || !c.hidden));
   const row = $derived(tabRow(categories.filter((c) => !privacy.locked || !c.hidden), safeVisible));
@@ -40,7 +42,7 @@
   let sheetOpen = $state(false);
 </script>
 
-<div class="chips" role="tablist" aria-label="Categories">
+<div class="chips" style:top={`${top}px`} bind:offsetHeight={height} role="tablist" aria-label="Categories">
   <button class="chip" class:on={selected === null} role="tab" aria-selected={selected === null} onclick={() => onselect(null)}>
     All
   </button>
@@ -121,8 +123,10 @@
     display: flex;
     gap: var(--s2);
     overflow-x: auto;
-    padding-bottom: var(--s1);
-    margin-bottom: var(--s3);
+    position: sticky;
+    z-index: 20;
+    background: var(--bg);
+    padding-block: var(--s1) var(--s2);
     scrollbar-width: none;
   }
 

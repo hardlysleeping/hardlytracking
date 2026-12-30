@@ -57,7 +57,7 @@ export const EXPORT_FORMATS: ExportFormat[] = [
   {
     kind: "mihon",
     label: "Mihon / Tachiyomi / Komikku",
-    detail: "A .tachibk that Mihon restores: library, categories, chapters, read marks and page positions.",
+    detail: "Titles with Mihon sources, collections, history, read marks and page positions. Local files are skipped.",
     extension: "tachibk",
     buttonLabel: "Export .tachibk",
     mime: "application/octet-stream",
@@ -107,6 +107,7 @@ export interface ExportedFile {
   filename: string;
   mime: string;
   bytes: Uint8Array;
+  skippedSeries?: number;
 }
 
 function stamp(at: number): string {
@@ -178,18 +179,51 @@ export function documentToMihon(doc: SyncDocument): MihonBackup {
   const readAt = new Map(doc.readState.map((row) => [row.chapterId, row]));
   const progressAt = new Map(doc.progress.map((row) => [row.chapterId, row]));
 
-  const mangas: MihonManga[] = doc.series.map((series) => {
+  const prefs = new Map(doc.preferences.map(row => [row.key, row.value]));
+  const validId = (id: string) => /^\d{1,19}$/.test(id) && BigInt(id) <= 9223372036854775807n;
+  const ids = new Map<string, string>();
+  const used = new Set<string>();
+  for (const { id } of doc.categories) {
+    const numeric = id.replace(/^c:/, "");
+    if (validId(numeric) && !used.has(numeric)) {
+      ids.set(id, numeric);
+      used.add(numeric);
+    }
+  }
+  let next = 1;
+  for (const { id } of doc.categories) {
+    if (ids.has(id)) continue;
+    while (used.has(String(next))) next++;
+    ids.set(id, String(next++));
+  }
+  function group<T extends { seriesId: string }>(rows: T[]) {
+    const groups = new Map<string, T[]>();
+    for (const row of rows) {
+      const list = groups.get(row.seriesId) ?? [];
+      list.push(row);
+      groups.set(row.seriesId, list);
+    }
+    return groups;
+  }
+  const chaptersBySeries = group(doc.chapters);
+  const historyBySeries = group(doc.history);
+  const trackersBySeries = group(doc.trackers);
+  const mangas: MihonManga[] = doc.series.filter(series => {
+    const parts = splitSeriesId(series.id);
+    return parts.provider === "dalvik" && parts.url !== "" && validId(sourceBySeries.get(series.id) ?? parts.sourceId);
+  }).map((series) => {
     const parts = splitSeriesId(series.id);
     const source = sourceBySeries.get(series.id) ?? parts.sourceId;
-    const chapters: MihonChapter[] = doc.chapters
-      .filter((chapter) => chapter.seriesId === series.id)
+    const chapters: MihonChapter[] = (chaptersBySeries.get(series.id) ?? [])
       .map((chapter) => {
         const progress = progressAt.get(chapter.id);
+        const scanlator = prefs.get(`mihonScanlator:${chapter.id}`);
         return {
           url: chapterUrlOf(chapter.id),
           name: chapter.name,
           read: readAt.get(chapter.id)?.read === true,
-          bookmark: false,
+          ...(typeof scanlator === "string" ? { scanlator } : {}),
+          bookmark: prefs.get(`mihonBookmark:${chapter.id}`) === true,
           lastPageRead: progress?.page ?? 0,
           dateFetch: chapter.at,
           dateUpload: chapter.uploadedAt ?? 0,
@@ -197,11 +231,9 @@ export function documentToMihon(doc: SyncDocument): MihonBackup {
           sourceOrder: 0,
         };
       });
-    const history = doc.history
-      .filter((row) => row.seriesId === series.id)
+    const history = (historyBySeries.get(series.id) ?? [])
       .map((row) => ({ url: chapterUrlOf(row.chapterId), lastRead: row.at, readDuration: 0 }));
-    const tracking = doc.trackers
-      .filter((row) => row.seriesId === series.id)
+    const tracking = (trackersBySeries.get(series.id) ?? []).filter(row => validId(row.remoteId))
       .map((row) => ({
         syncId: trackerIdOf(row.service),
         remoteId: row.remoteId,
@@ -219,10 +251,10 @@ export function documentToMihon(doc: SyncDocument): MihonBackup {
       dateAdded: series.at,
       chapters,
       categories: series.categoryIds
-        .map((id) => id.replace(/^c:/, ""))
+        .map((id) => ids.get(id) ?? "")
         .filter((id) => id !== ""),
       tracking,
-      favorite: true,
+      favorite: series.favorite !== false,
       history,
     };
     if (series.author !== undefined) manga.author = series.author;
@@ -232,9 +264,10 @@ export function documentToMihon(doc: SyncDocument): MihonBackup {
   });
 
   const categories = doc.categories.map((category, index) => ({
-    id: category.id.replace(/^c:/, ""),
+    id: ids.get(category.id)!,
     name: category.name,
     order: category.order ?? index,
+    hidden: category.hidden === true,
   }));
 
   // One source row per distinct source, named by whatever the document knows.
@@ -243,7 +276,8 @@ export function documentToMihon(doc: SyncDocument): MihonBackup {
   for (const manga of mangas) {
     if (seen.has(manga.source)) continue;
     seen.add(manga.source);
-    sources.push({ sourceId: manga.source, name: manga.source });
+    const name = prefs.get(`mihonSource:${manga.source}`);
+    sources.push({ sourceId: manga.source, name: typeof name === "string" ? name : manga.source });
   }
 
   return {
@@ -440,8 +474,11 @@ export async function exportDocument(doc: SyncDocument, kind: ExportKind, option
       };
     }
     case "mihon": {
-      const bytes = await writeTachibk(documentToMihon(doc), { gzip: true });
-      return { kind, filename: `${stem}-${stamp(at)}.tachibk`, mime: format.mime, bytes };
+      const backup = documentToMihon(doc);
+      if (!backup.mangas.length) throw new Error("No titles with Mihon source IDs. Export a HardlyTracking backup instead.");
+      const skippedSeries = doc.series.length - backup.mangas.length;
+      const bytes = await writeTachibk(backup, { gzip: true });
+      return { kind, skippedSeries, filename: `${stem}-${stamp(at)}.tachibk`, mime: format.mime, bytes };
     }
     case "aidoku": {
       const json = JSON.stringify(documentToAidoku(doc, at), null, 2);

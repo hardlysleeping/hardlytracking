@@ -150,9 +150,7 @@
     padding: 2px;
     border: 1px solid color-mix(in srgb, var(--accent) 55%, transparent);
     border-radius: var(--r2);
-    background: color-mix(in srgb, var(--surface) 60%, transparent);
-    -webkit-backdrop-filter: blur(12px) saturate(1.2);
-    backdrop-filter: blur(12px) saturate(1.2);
+    background: var(--surface);
   }
   .row.compact { border-color: color-mix(in srgb, var(--accent) 40%, transparent); }
   /* With the curtain down there is one seat, and a one-seat grid puts it in the left column. Centre

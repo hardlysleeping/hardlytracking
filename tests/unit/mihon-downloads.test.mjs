@@ -75,6 +75,28 @@ test('only image names are pages', () => {
   for (const name of ['.nomedia', 'thumb.tmp', 'cover', 'notes.txt', '']) assert.equal(isPageName(name), false, name);
 });
 
+test('extensionless linked chapters and pages use the document MIME type', async () => {
+  const { listDownloadsPages, openDownloadsChapter } = await import('../../src/lib/files/mihon-downloads.ts');
+  const scan = parseScan({ series: [{ title: 'No suffix', path: 'content://title', chapters: [
+    { name: 'Chapter 1', path: 'content://chapter', kind: 'file', mimeType: 'application/zip' },
+  ] }] });
+  assert.equal(scan.series[0].chapters[0].ext, 'cbz');
+  const bridge = {
+    ...fakeBridge(),
+    chapter: async () => ({ pages: [
+      { name: '001', path: 'content://page/1', mediaType: 'image/png' },
+      { name: '002', path: 'content://page/2', mediaType: 'image/jpeg' },
+    ] }),
+  };
+  const chapter = at('Chapter 1', 'content://chapter');
+  const pages = await listDownloadsPages(chapter, async () => bridge);
+  assert.deepEqual(pages.map(page => page.name), ['001', '002']);
+  const book = await openDownloadsChapter(chapter, async () => bridge);
+  assert.equal(book.pageCount, 2);
+  assert.equal((await book.open(0)).type, 'image/png');
+  assert.equal((await book.open(1)).type, 'image/jpeg');
+});
+
 test('a folder chapter is a book in natural page order', async () => {
   const pages = [
     { name: '10.jpg', path: 'c/10.jpg' },
@@ -237,4 +259,43 @@ test('a restored chapter links to its CBZ with its category, read mark and resum
   ]), { load });
   assert.equal((await store.getPref(MIHON_DOWNLOAD_KEY + chapter.id)).path, archive.path);
   assert.equal((await store.listSeries()).length, 2, 'the Spanish comic remains separately readable');
+});
+
+test('folder backup reads only the discovered file, handles no backup and surfaces permission failures', async () => {
+  const { latestFolderBackup, scanDownloadsFolder } = await import('../../src/lib/files/mihon-downloads.ts');
+  const bridge = {
+    latestBackup: async ({path}) => path === 'root' ? {name:'latest.tachibk',path:'selected'} : {},
+    file: async ({path}) => { assert.equal(path, 'selected'); return {base64:'AQID'}; },
+    scan: async () => { throw new Error('access expired'); },
+  };
+  const load = async () => bridge;
+  assert.deepEqual(await latestFolderBackup('root',load), {name:'latest.tachibk',bytes:new Uint8Array([1,2,3])});
+  assert.equal(await latestFolderBackup('downloads',load), null);
+  await assert.rejects(scanDownloadsFolder(load), /access expired/);
+});
+
+test('a restored folder opens without the extension, even when the resume point is online only', async () => {
+  const { preferLinkedDownloads } = await import('../../src/lib/files/mihon-downloads.ts');
+  const store = fakeStore();
+  const series = { id: 'dalvik:123:/title', title: 'Title', provider: 'dalvik' };
+  const chapters = [1, 2].map(number => ({
+    number, id: `dalvik:ch:123:/ch/${number}`, seriesId: series.id, name: `Ch.${number}`, pageCount: 0, read: false,
+  }));
+  await store.addSeries(series);
+  await store.putChapters(series.id, chapters);
+  await store.setPosition(series.id, chapters[0].id, 3);
+  const load = async () => fakeBridge();
+  const result = await importDownloads(store, scanOf([
+    { title: 'Title', source: 'Source', path: 'content://tree/Title', chapters: [at('Ch.2')] },
+  ]), { load });
+  assert.equal(result.chapters, 1);
+  const { linked } = await store.chapterFlags(await store.listChapters(series.id));
+  assert.deepEqual([...linked], [chapters[1].id]);
+  assert.equal(preferLinkedDownloads(series.id, linked, []), true);
+  assert.equal(preferLinkedDownloads(series.id, linked, [{id:'dalvik:src:123'}]), false);
+  assert.equal(preferLinkedDownloads(series.id, new Set(), []), false);
+  assert.equal(preferLinkedDownloads('komga:1', linked, []), false);
+  const pages = await linkedMihonPages(store, chapters[1].id, load);
+  assert.ok((await pages[0].open()).size > 0);
+  assert.equal((await store.getPosition(series.id)).chapterId, chapters[0].id);
 });

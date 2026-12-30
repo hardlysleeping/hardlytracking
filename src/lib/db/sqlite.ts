@@ -202,24 +202,45 @@ export class SqliteDatabase implements Database {
     return fromWire(JSON.parse(rows[0].doc)) as T;
   }
 
-  put(store: StoreName, value: Record<string, unknown>): Promise<void> {
-    return this.write(async () => {
-      const key = value[keyPathOf(store)];
-      if (typeof key !== "string" || key === "") {
-        // The browser engine throws `DataError: key path did not yield a value` here; a row that
-        // cannot be keyed must not become a row nobody can find.
-        throw new Error(`a ${store} row has no ${keyPathOf(store)} to key it by`);
-      }
-      const doc = JSON.stringify(await toWire(value));
-      // The owner is written from the row being written, in the same statement as the document,
-      // so an updated row cannot keep a stale one.
-      const ownerField = ownerPathOf(store);
-      const owner = ownerField === undefined ? null : value[ownerField];
-      await this.db.execute(
-        `INSERT INTO records (store, key, doc, ${OWNER_INDEX}) VALUES ($1, $2, $3, $4)
-         ON CONFLICT(store, key) DO UPDATE SET doc = excluded.doc, ${OWNER_INDEX} = excluded.${OWNER_INDEX}`,
-        [store, key, doc, typeof owner === "string" ? owner : null],
+  async getMany<T>(store: StoreName, keys: string[]): Promise<T[]> {
+    const result: T[] = [];
+    for (let start = 0; start < keys.length; start += 500) {
+      const batch = keys.slice(start, start + 500);
+      const params = batch.map((_, i) => `$${i + 2}`).join(",");
+      const rows = await this.db.select<Array<{ doc: string }>>(
+        `SELECT doc FROM records WHERE store = $1 AND key IN (${params})`, [store, ...batch],
       );
+      for (const row of rows) result.push(fromWire(JSON.parse(row.doc)) as T);
+    }
+    return result;
+  }
+
+  put(store: StoreName, value: Record<string, unknown>): Promise<void> {
+    return this.putMany(store, [value]);
+  }
+
+  putMany(store: StoreName, rows: Record<string, unknown>[]): Promise<void> {
+    return this.write(async () => {
+      const keyField = keyPathOf(store);
+      const ownerField = ownerPathOf(store);
+      // Keep statements below the 999-parameter ceiling of older SQLite builds.
+      for (let start = 0; start < rows.length; start += 200) {
+        const values: unknown[] = [];
+        const tuples: string[] = [];
+        for (const row of rows.slice(start, start + 200)) {
+          const key = row[keyField];
+          if (typeof key !== "string" || !key) throw new Error(`a ${store} row has no ${keyField} to key it by`);
+          const owner = ownerField === undefined ? null : row[ownerField];
+          const n = values.length;
+          tuples.push(`($${n + 1}, $${n + 2}, $${n + 3}, $${n + 4})`);
+          values.push(store, key, JSON.stringify(await toWire(row)), typeof owner === "string" ? owner : null);
+        }
+        await this.db.execute(
+          `INSERT INTO records (store, key, doc, ${OWNER_INDEX}) VALUES ${tuples.join(",")}
+           ON CONFLICT(store, key) DO UPDATE SET doc = excluded.doc, ${OWNER_INDEX} = excluded.${OWNER_INDEX}`,
+          values,
+        );
+      }
     });
   }
 

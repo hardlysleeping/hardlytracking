@@ -151,3 +151,21 @@ test("the app's own export is the same document the import reads", async () => {
   assert.equal(parsed.series.length, 1);
   assert.equal(parsed.series[0].id, doc.series[0].id);
 });
+
+test("Mihon export handles custom shelves and mixed providers, retaining names and bookmarks", async () => {
+  const doc = library();
+  doc.series.push({...doc.series[0], id:"local:file", provider:"local"});
+  doc.categories.push({...doc.categories[0],id:"shelf:custom",name:"Custom"});
+  doc.series[0].categoryIds.push("shelf:custom");
+  doc.preferences.push({key:"mihonSource:"+SOURCE, value:"Sample (EN)"},
+    {key:"mihonScanlator:"+doc.chapters[0].id,value:"Group"},
+    {key:"mihonBookmark:"+doc.chapters[0].id,value:true});
+  const file = await exportDocument(doc,"mihon",{device:"test"});
+  assert.equal(file.skippedSeries, 1);
+  const backup = await readTachibk(file.bytes);
+  assert.equal(backup.mangas.length, 1);
+  assert.deepEqual(backup.mangas[0].categories, ["1","2"]);
+  assert.equal(backup.sources[0].name, "Sample (EN)");
+  assert.equal(backup.mangas[0].chapters[0].scanlator, "Group");
+  assert.equal(backup.mangas[0].chapters[0].bookmark, true);
+});

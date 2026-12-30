@@ -192,7 +192,8 @@ test('the history header counts the log, not the page of it', async () => {
   for (let index = 0; index < 3; index += 1) await store.recordHistory('s', `c${index}`, 1000 + index);
   assert.equal((await store.listHistory(2)).length, 2, 'the list is capped');
   assert.equal(await store.countHistory(), 3, 'the cap is not the total');
-  assert.match(historyView, /store\.countHistory\(\)/, 'the page counts the rows it was given');
+  assert.match(historyView, /store\.recentTitles\(\)/);
+  assert.equal((await store.recentTitles()).count, 1);
   assert.match(historyView, /total > rows\.length/, 'the list stops at 200 and does not say so');
 });
 
@@ -202,4 +203,36 @@ test('a failed history read is not an empty log, and a clear refreshes the list 
   assert.match(load, /error = problem instanceof Error/, 'the failure is not named');
   assert.match(historyView, /void library\.historyClearedAt/, 'clearing history left the list and its count stale');
   assert.match(historyView, /hidden by a privacy mark now/, 'a removal that deletes nothing closed the sheet as if it worked');
+});
+
+test('recent titles group before the cap, cache between visits and refresh after reading or removal', async () => {
+  const db = memoryDatabase();
+  const store = new LibraryStore(db);
+  for (let i = 0; i < 230; i++) await store.recordHistory('series', 'ch' + i, 1000 + i);
+  await store.recordHistory('other', 'unrelated', 900);
+  await store.setProgress('ch229', 3, 10);
+  const first = await store.recentTitles();
+  assert.deepEqual(first.history.map(row => row.chapterId), ['ch229', 'unrelated']);
+  assert.equal(first.progress[0].page, 3);
+  assert.equal(await store.recentTitles(), first);
+  await store.recordHistory('other', 'new', 5000);
+  assert.equal((await store.recentTitles()).history[0].chapterId, 'new');
+  assert.equal(await store.countHistory(), 232);
+  await store.removeHistoryEntries([], new Set(['other']));
+  assert.equal((await store.recentTitles()).count, 1);
+  assert.equal(await store.countHistory(), 230);
+});
+
+test('library counts and chapter flags reflect read marks and linked downloads', async () => {
+  const store = new LibraryStore(memoryDatabase());
+  const chapters = [{id:'c',seriesId:'s',number:1,read:false,name:'One',pageCount:2}];
+  await store.putChapters('s', chapters);
+  const first = await store.libraryCounts();
+  assert.equal(first.unread.get('s'), 1);
+  assert.equal(await store.libraryCounts(), first);
+  await store.setRead('c', true);
+  await store.setPref('mihonDownload:c', {path:'content://example'});
+  assert.equal((await store.libraryCounts()).linkedCounts.get('s'), 1);
+  assert.equal((await store.libraryCounts()).unread.has('s'), false);
+  assert.ok((await store.chapterFlags(chapters)).linked.has('c'));
 });

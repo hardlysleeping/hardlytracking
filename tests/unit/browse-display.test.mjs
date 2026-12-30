@@ -1,22 +1,38 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { ROW_STYLES, browseMode, knownSize, rowStyleOf } from '../../src/lib/browse-display.ts';
+import { ROW_STYLES, browseMode, columnsFor, fittedColumns, knownSize, rowStyleOf } from '../../src/lib/browse-display.ts';
 
 test('legacy display choices migrate to the same three modes', () => {
   for (const [input, result] of [['list','row'], ['row','row'], ['compact','grid'], ['grid','grid'], ['card','card'], [null,'grid'], ['garbage','grid']]) assert.equal(browseMode(input), result);
 });
-test('the grid counts the window, not a stored column count', () => {
-  // The count is `auto-fill` over the cover width. A fixed count (a slider) put two enormous
-  // covers on a wide screen and cut every title to a stub, so there is no count to store.
+test('column settings accept whole steps and default to automatic sizing', () => {
+  for (const value of [null, 0, -1, 1.5, NaN, '4', 13]) assert.equal(columnsFor(value), 0);
+  for (const count of [1, 3, 12]) assert.equal(columnsFor(count), count);
+  for (const mode of ['grid', 'card']) {
+    assert.equal(fittedColumns(mode, 0, 1200), 0);
+    assert.equal(fittedColumns(mode, 4, 1200), 4);
+    assert.equal(fittedColumns(mode, 4, 44), 1);
+  }
+  assert.equal(fittedColumns('grid', 10, 352), 5);
+  assert.equal(fittedColumns('card', 10, 352), 2);
+  assert.equal(fittedColumns('row', 4, 1200), 0);
+});
+
+test('all grid consumers support automatic sizing, stepped columns and hidden titles', () => {
   const grid = readFileSync(new URL('../../src/components/SeriesGrid.svelte', import.meta.url), 'utf8');
   assert.match(grid, /grid-template-columns: repeat\(auto-fill/);
-  assert.doesNotMatch(grid, /columns\?: number/, 'SeriesGrid takes no column count');
-  assert.doesNotMatch(grid, /--columns|class:explicit/, 'and draws none');
-  const settings = readFileSync(new URL('../../src/state/settings.svelte.ts', import.meta.url), 'utf8');
-  assert.doesNotMatch(settings, /browseColumns/, 'the count is not a preference');
+  assert.ok(grid.includes('repeat(var(--columns), minmax(0, 1fr))'));
+  assert.ok(grid.includes('titlePlacement === "hidden" && mode === "grid"'));
+  assert.ok(grid.includes('hideFallbackTitle={hiddenTitle}'));
+  assert.ok(grid.includes('aria-label={selection === null ? item.title'));
   const display = readFileSync(new URL('../../src/components/BrowseDisplay.svelte', import.meta.url), 'utf8');
-  assert.doesNotMatch(display, /Columns|browseColumns/, 'and has no slider');
+  assert.match(display, /type="range".*step="1"/);
+  for (const name of ['Library', 'Search', 'Source']) {
+    const view = readFileSync(new URL(`../../src/views/${name}.svelte`, import.meta.url), 'utf8');
+    assert.ok(view.includes('preferredColumns={settings.browseColumns}'));
+    assert.ok(view.includes('titlePlacement={settings.browseTitle}'));
+  }
 });
 test('only actual finite known byte counts produce sizes', () => {
   for (const value of [undefined,null,NaN,Infinity,-1,'1024']) assert.equal(knownSize(value),null);

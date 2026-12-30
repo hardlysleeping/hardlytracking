@@ -45,6 +45,8 @@ export interface LibraryLayout {
   sidebarWidth: number;
   /** Width of the grid, once the rail, sidebar and detail pane take theirs. */
   gridWidth: number;
+  /** The last two panes share their horizontal space. */
+  stack: boolean;
   detailWidth: number;
   /** Width of the reading column in three-pane mode, 0 when there is no third pane. */
   thirdWidth: number;
@@ -70,6 +72,7 @@ export interface LayoutOptions {
    * window has enough height and content width; automatic follows the same available-width rule.
    */
   pane?: PanePreference;
+  stacked?: boolean;
   /**
    * The narrowest the shelf may be left when a split is drawn.
    *
@@ -102,7 +105,7 @@ export function deviceClass(width: number, height: number = width): DeviceClass 
  * Navigation chrome outside the library column.
  *
  * A phone has none. A tablet gets the 76 px icon rail, which is a rail because that is all the room
- * it has. A desktop gets a 188 px sidebar with the labels written out, because at that width an
+ * it has. A desktop gets a 156 px sidebar with the labels written out, because at that width an
  * icon strip asks the reader to learn five pictures for no gain — the shell's own comment has
  * promised a labelled sidebar since it was written, and this is the number that makes it true.
  *
@@ -113,7 +116,7 @@ export function deviceClass(width: number, height: number = width): DeviceClass 
  */
 export const RAIL_WIDTH = 76;
 /** The desktop sidebar: the same nav, with the names written beside the icons. */
-export const NAV_SIDEBAR_WIDTH = 188;
+export const NAV_SIDEBAR_WIDTH = 156;
 
 export function railWidth(device: DeviceClass): number {
   if (device === "phone") return 0;
@@ -134,7 +137,7 @@ export const MIN_DETAIL_WIDTH = 340;
 export const MAX_DETAIL_WIDTH = 520;
 /** The narrowest a reading column may be: two pages, or one page and its margins. */
 export const MIN_READER_WIDTH = 420;
-export const MIN_SIDEBAR_WIDTH = 200;
+export const MIN_SIDEBAR_WIDTH = 168;
 
 /**
  * Where the seams start, and where a double-click puts them back.
@@ -342,7 +345,10 @@ export function libraryLayout(width: number, height: number, options: LayoutOpti
   // The resolver receives the room left after the nav rail, padding and category sidebar. A short
   // portrait gets zero eligible width; a short landscape keeps its real room to divide.
   const splitWidth = tallEnough ? gridSpace : 0;
-  const wanted = paneMode(panePreference, splitWidth, paneConstraints) === "split";
+  // Two stacked panes share one column. With three, only the last pair shares a column.
+  const stack = options.stacked === true && height >= MIN_SPLIT_HEIGHT && panePreference !== "single";
+  const stackedThree = stack && panePreference === "three" && gridSpace >= minGrid + MIN_READER_WIDTH;
+  const wanted = stack || paneMode(panePreference, splitWidth, paneConstraints) === "split";
   /*
    * The split is a *share* of the room, and the room is whatever the window has.
    *
@@ -364,7 +370,7 @@ export function libraryLayout(width: number, height: number, options: LayoutOpti
    * reader is what steps aside (two panes), then the series (one pane). Floors, not guesses.
    */
   const canHoldThree = gridSpace >= minGrid + MIN_DETAIL_WIDTH + MIN_READER_WIDTH;
-  const three = wanted && panePreference === "three" && canHoldThree;
+  const three = !stack && wanted && panePreference === "three" && canHoldThree;
   /*
    * Three columns divide the room that is *above their floors*, not the window.
    *
@@ -391,18 +397,20 @@ export function libraryLayout(width: number, height: number, options: LayoutOpti
     : three
       ? MIN_DETAIL_WIDTH + Math.round(seriesSlack * seriesShare)
       : rest;
-  const split = wanted && detailWidth >= MIN_DETAIL_WIDTH;
+  const split = stack || (wanted && detailWidth >= MIN_DETAIL_WIDTH);
+  const stackedWidth = stackedThree ? Math.max(MIN_READER_WIDTH, rest) : gridSpace;
   const thirdWidth = split && three ? gridSpace - shelfWidth - detailWidth : 0;
 
   return {
     device,
+    stack,
     mode: split ? "split" : "single",
     categoryNav: nav,
     sidebarWidth: sidebar,
-    gridWidth: Math.max(split ? shelfWidth : gridSpace, 0),
-    detailWidth: split ? detailWidth : 0,
-    thirdWidth,
-    splitRatio: split ? ratio : 0,
+    gridWidth: stack ? (stackedThree ? gridSpace - stackedWidth : gridSpace) : Math.max(split ? shelfWidth : gridSpace, 0),
+    detailWidth: stack ? stackedWidth : split ? detailWidth : 0,
+    thirdWidth: stackedThree ? stackedWidth : thirdWidth,
+    splitRatio: stackedThree ? (gridSpace - stackedWidth) / gridSpace : split && !stack ? ratio : 0,
     density: defaultDensity(device),
     resume: device === "phone" ? "menu" : device === "tablet" ? "always" : "hover",
     selectionBar: nav.mode === "sidebar" || split ? "pinned" : "floating",

@@ -28,11 +28,14 @@
   "devDependencies": {
     "@capacitor/cli": "^7.6.10",
     "@sveltejs/vite-plugin-svelte": "^7.1.2",
+    "@tailwindcss/vite": "^4.3.5",
     "@tauri-apps/cli": "^2.12.4",
+    "@types/gsap": "^3.0.0",
     "@types/node": "^26.6.6",
     "pdfjs-dist": "^6.4.299",
     "svelte": "^5.56.3",
     "svelte-check": "^4.6.0",
+    "tailwindcss": "^4.3.5",
     "typescript": "~6.0.3",
     "vite": "^8.0.16"
   },
@@ -49,9 +52,13 @@
     "@tauri-apps/api": "^2.12.4",
     "@tauri-apps/plugin-http": "^2.8.3",
     "@tauri-apps/plugin-sql": "^2.6.0",
+    "animejs": "5.0.0",
+    "clsx": "^2.1.1",
     "fflate": "^0.8.3",
+    "gsap": "3.15.0",
     "linkedom": "^0.18.15",
     "mihon-runtime": "file:plugins/mihon-runtime",
-    "node-unrar-js": "^2.0.2"
+    "node-unrar-js": "^2.0.2",
+    "tailwind-merge": "^3.7.3"
   }
 }

@@ -14,8 +14,10 @@
   interface Props {
     selected: string | null;
     onselect: (id: string | null) => void;
+    /** Lay rows out in columns when the sheet has tablet/desktop room. */
+    wide?: boolean;
   }
-  let { selected, onselect }: Props = $props();
+  let { selected, onselect, wide = false }: Props = $props();
 
   let name = $state("");
   let creating = $state(false);
@@ -30,7 +32,7 @@
   }
 </script>
 
-<aside class="rail">
+<aside class="rail" class:wide>
   {#if !privacy.locked}
   <div class="band">
     <button
@@ -120,6 +122,17 @@
     flex-direction: column;
     gap: 10px;
     min-width: 190px;
+  }
+
+  .rail.wide {
+    min-width: 0;
+    width: 100%;
+  }
+
+  .rail.wide .rows {
+    grid-template-columns: repeat(auto-fill, minmax(210px, 1fr));
+    align-items: start;
+    column-gap: 8px;
   }
 
   /* Three seats on one line: the eye, its word, the pin and its word. */

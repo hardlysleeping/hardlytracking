@@ -7,7 +7,7 @@
  * split), and the floors are `#3`'s promise: no column under its minimum, and a preference that a
  * narrow window hides but never rewrites.
  *
- * Widths are the window; the resolver takes the shell's nav column (76 px on a tablet, 188 on a
+ * Widths are the window; the resolver takes the shell's nav column (76 px on a tablet, 156 on a
  * desktop) and the page's padding (32 px) out itself, which is why 1000 is where a split first fits.
  */
 import { test } from "node:test";
@@ -77,7 +77,7 @@ test("the named rows are exactly what the plan promised", () => {
   }
 
   // 1000 is where the room after the rail (892) clears the 750 px split threshold — but only while
-  // the category bar is the bar. A sidebar takes 200 of those px and the split goes away again.
+  // the category bar is the bar. A sidebar takes 168 of those px and the split goes away again.
   const thousand = libraryLayout(1000, 900, { pane: "auto", collectionCount: 6 });
   assert.equal(thousand.mode, "split");
   assert.equal(thousand.categoryNav.mode, "tabs", "six collections fit on the bar");
@@ -85,18 +85,18 @@ test("the named rows are exactly what the plan promised", () => {
   assert.equal(thousand.detailWidth, 375);
   const thousandSidebar = libraryLayout(1000, 900, { pane: "auto", nav: "sidebar" });
   assert.equal(thousandSidebar.mode, "single", "a 1000 px window can hold a sidebar or a split, not both");
-  assert.equal(thousandSidebar.gridWidth, 692);
+  assert.equal(thousandSidebar.gridWidth, 724);
 
   // 1280 and 1440: the desktop shape, sidebar and split.
   const twelve = libraryLayout(1280, 900, { pane: "auto", collectionCount: 6 });
-  assert.deepEqual([twelve.mode, twelve.categoryNav.mode, twelve.gridWidth, twelve.detailWidth], ["split", "sidebar", 499, 361]);
+  assert.deepEqual([twelve.mode, twelve.categoryNav.mode, twelve.gridWidth, twelve.detailWidth], ["split", "sidebar", 536, 388]);
   const fourteen = libraryLayout(1440, 900, { pane: "auto", collectionCount: 6 });
-  assert.deepEqual([fourteen.mode, fourteen.categoryNav.mode, fourteen.gridWidth, fourteen.detailWidth], ["split", "sidebar", 592, 428]);
+  assert.deepEqual([fourteen.mode, fourteen.categoryNav.mode, fourteen.gridWidth, fourteen.detailWidth], ["split", "sidebar", 629, 455]);
 
   // An ultrawide is the same layout with more room in both columns, not a third shape.
   const ultra = libraryLayout(2560, 900, { pane: "auto", collectionCount: 6 });
   assert.equal(ultra.mode, "split");
-  assert.equal(ultra.detailWidth, 899, "the detail stopped following the window");
+  assert.equal(ultra.detailWidth, 926, "the detail stopped following the window");
   assert.equal(ultra.gridWidth + ultra.detailWidth + ultra.sidebarWidth, usable(2560));
 });
 

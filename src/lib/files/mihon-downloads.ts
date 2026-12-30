@@ -14,17 +14,19 @@ import { mimeOf, naturalCompare, type ComicBook, type PageRequest } from "./comi
 import { keepCover } from "./cover";
 import { openComic } from "./index";
 import { mihonChapterDirName, mihonMangaDirName, mihonSourceDirName } from "./mihon-names";
-import { nativePlugin } from "../webview/native-bridge";
+import { nativePlugin, nativePlatform } from "../webview/native-bridge";
 import type { LibraryStore } from "../db/store";
-import type { Chapter, Page, Series } from "../../api/source";
+import { sourceOf } from "../backup/identity";
+import type { Chapter, Page, Series, Source } from "../../api/source";
 
 /** The shell's `DownloadsFolder` surface. */
 export interface DownloadsFolderBridge {
   pick(): Promise<{ folder: MihonFolder | null }>;
   saved(): Promise<{ folder: MihonFolder | null }>;
   forget(): Promise<void>;
-  scan(): Promise<MihonScanAnswer>;
-  chapter(options: { path: string }): Promise<{ pages: Array<{ name: string; path: string }> }>;
+  latestBackup(options: { path: string }): Promise<{ name?: string; path?: string }>;
+  scan(options?: { path?: string }): Promise<MihonScanAnswer>;
+  chapter(options: { path: string }): Promise<{ pages: Array<{ name: string; path: string; mediaType?: string }> }>;
   file(options: { path: string }): Promise<{ base64: string }>;
   /** The one write: a chapter's CBZ, inside the folder the user granted. */
   write(options: { segments: string[]; base64: string }): Promise<{ path: string; bytes: number }>;
@@ -46,6 +48,7 @@ export interface MihonChapter {
   ext: string;
   /** Bytes, for a file chapter the shell measured. A folder chapter is pages, not bytes. */
   bytes: number;
+  pageCount?: number;
 }
 
 /** One title in the other app's library. */
@@ -67,7 +70,7 @@ interface MihonScanAnswer {
     title?: unknown;
     source?: unknown;
     path?: unknown;
-    chapters?: Array<{ name?: unknown; path?: unknown; kind?: unknown; ext?: unknown; bytes?: unknown }>;
+    chapters?: Array<{ name?: unknown; path?: unknown; kind?: unknown; ext?: unknown; mimeType?: unknown; bytes?: unknown; pageCount?: unknown }>;
   }>;
 }
 
@@ -76,6 +79,17 @@ export const CHAPTER_EXTENSIONS = ["cbz", "cbr", "zip", "pdf"] as const;
 
 /** The image extensions a chapter folder holds. Junk in the folder is skipped, never drawn. */
 export const PAGE_EXTENSIONS = ["jpg", "jpeg", "png", "webp", "gif", "avif", "heic", "bmp"] as const;
+
+function chapterExtension(name: string, mimeType: string): string {
+  const named = name.includes(".") ? name.slice(name.lastIndexOf(".") + 1).toLowerCase() : "";
+  if ((CHAPTER_EXTENSIONS as readonly string[]).includes(named)) return named;
+  return ({ "application/zip": "cbz", "application/x-cbz": "cbz", "application/x-rar-compressed": "cbr", "application/pdf": "pdf" } as Record<string, string>)[mimeType.toLowerCase()] ?? "";
+}
+
+function pageMimeType(name: string, mediaType = ""): string {
+  if (isPageName(name)) return mimeOf(name);
+  return mediaType.toLowerCase().startsWith("image/") ? mediaType : "image/jpeg";
+}
 
 function text(value: unknown): string {
   return typeof value === "string" ? value.trim() : "";
@@ -145,9 +159,9 @@ export function parseScan(answer: MihonScanAnswer | null | undefined): MihonScan
       const chapterPath = text(entry.path);
       if (name === "" || chapterPath === "") continue;
       const kind = entry.kind === "file" ? "file" : "folder";
-      const ext = text(entry.ext).toLowerCase();
+      const ext = text(entry.ext).toLowerCase() || chapterExtension(name, text(entry.mimeType));
       if (kind === "file" && !(CHAPTER_EXTENSIONS as readonly string[]).includes(ext)) continue;
-      chapters.push({ name, path: chapterPath, kind, ext, bytes: count(entry.bytes) });
+      chapters.push({ name, path: chapterPath, kind, ext, bytes: count(entry.bytes), ...(count(entry.pageCount) ? { pageCount: count(entry.pageCount) } : {}) });
     }
     if (chapters.length === 0) continue;
     const source = text(row.source);
@@ -163,8 +177,8 @@ export function parseScan(answer: MihonScanAnswer | null | undefined): MihonScan
  * `read` is the only thing that touches the device, which is what makes this testable and what keeps
  * a 200-page chapter from costing 200 reads before the first page appears.
  */
-export function folderBook(pages: ReadonlyArray<{ name: string; path: string }>, read: (path: string) => Promise<Uint8Array>): ComicBook {
-  const ordered = [...pages].filter((page) => isPageName(page.name)).sort((one, two) => naturalCompare(one.name, two.name));
+export function folderBook(pages: ReadonlyArray<{ name: string; path: string; mediaType?: string }>, read: (path: string) => Promise<Uint8Array>): ComicBook {
+  const ordered = [...pages].filter((page) => isPageName(page.name) || (page.mediaType ?? "").toLowerCase().startsWith("image/")).sort((one, two) => naturalCompare(one.name, two.name));
   return {
     kind: "cbz",
     pageCount: ordered.length,
@@ -176,7 +190,7 @@ export function folderBook(pages: ReadonlyArray<{ name: string; path: string }>,
       void request;
       const copy = new Uint8Array(bytes.length);
       copy.set(bytes);
-      return new Blob([copy.buffer], { type: mimeOf(page.name) });
+      return new Blob([copy.buffer], { type: pageMimeType(page.name, page.mediaType) });
     },
     close(): void {
       // Nothing is held between pages: the shell reads on demand and the reader drops each blob.
@@ -215,9 +229,7 @@ const PLUGIN = "DownloadsFolder";
 
 async function loadBridge(): Promise<DownloadsFolderBridge | null> {
   try {
-    const { Capacitor } = await import("@capacitor/core");
-    if (!Capacitor.isNativePlatform()) return null;
-    if (String(Capacitor.getPlatform?.() ?? "") !== "android") return null;
+    if (nativePlatform() !== "android") return null;
     return nativePlugin<DownloadsFolderBridge>(PLUGIN);
   } catch {
     return null;
@@ -264,30 +276,39 @@ export async function forgetDownloadsFolder(
   await bridge.forget();
 }
 
-/** List the chosen tree as series and chapters. Nothing is read but names. */
+/** Read the newest backup only after the shell verifies the selected tree. */
+export async function latestFolderBackup(
+  path: string,
+  load: () => Promise<DownloadsFolderBridge | null> = loadBridge,
+) {
+  const bridge = await load();
+  if (!bridge) throw new Error("Folder access is unavailable.");
+  const file = await bridge.latestBackup({ path });
+  if (!file.path || !file.name) return null;
+  const { base64 } = await bridge.file({ path: file.path });
+  return { name: file.name, bytes: decodeBase64(base64) };
+}
+
 export async function scanDownloadsFolder(
   load: () => Promise<DownloadsFolderBridge | null> = loadBridge,
+  path?: string,
 ): Promise<MihonScan> {
   const bridge = await load();
-  if (bridge === null) return { folder: null, series: [] };
-  try {
-    return parseScan(await bridge.scan());
-  } catch {
-    return { folder: null, series: [] };
-  }
+  if (!bridge) throw new Error("Folder access is unavailable.");
+  return parseScan(await bridge.scan({ path }));
 }
 
 /** A chapter folder's pages, as a book the reader can draw one page at a time. */
 export async function listDownloadsPages(
   chapter: MihonChapter,
   load: () => Promise<DownloadsFolderBridge | null> = loadBridge,
-): Promise<Array<{ name: string; path: string }>> {
+): Promise<Array<{ name: string; path: string; mediaType?: string }>> {
   const bridge = await load();
   if (bridge === null) throw new Error("this build cannot read another app's downloads");
   if (chapter.kind !== "folder") throw new Error(`${chapter.name} is a file, not a folder of pages`);
   const listing = await bridge.chapter({ path: chapter.path });
   const pages = Array.isArray(listing?.pages) ? listing.pages : [];
-  return pages.filter((page) => isPageName(page.name)).sort((one, two) => naturalCompare(one.name, two.name));
+  return pages.filter((page) => isPageName(page.name) || (page.mediaType ?? "").toLowerCase().startsWith("image/")).sort((one, two) => naturalCompare(one.name, two.name));
 }
 
 /** How many pages a folder chapter holds, without reading one: the listing is the count. */
@@ -340,6 +361,18 @@ export interface DownloadsImportResult {
 
 export const MIHON_DOWNLOAD_KEY = "mihonDownload:";
 
+/** A restored series can be read from its folder while the source is unavailable. */
+export function preferLinkedDownloads(
+  remoteId: string,
+  linked: ReadonlySet<string>,
+  sources: readonly Pick<Source, "id">[],
+): boolean {
+  if (!linked.size) return false;
+  const { provider, sourceId } = sourceOf(remoteId);
+  return provider === "dalvik" && sourceId !== undefined &&
+    !sources.some(source => source.id === `dalvik:src:${sourceId}`);
+}
+
 export async function linkedMihonPages(
   store: LibraryStore,
   chapterId: string,
@@ -375,10 +408,12 @@ async function matchRestoredChapters(
   store: LibraryStore,
   series: Series,
   files: MihonChapter[],
+  prefs: Map<string, unknown>,
 ): Promise<Array<{ chapter: Chapter; file: MihonChapter }>> {
   const byName = new Map<string, Chapter[]>();
   for (const chapter of await store.listChapters(series.id)) {
-    const scanlator = await store.getPref<string>(`mihonScanlator:${chapter.id}`);
+    const value = prefs.get(`mihonScanlator:${chapter.id}`);
+    const scanlator = typeof value === "string" ? value : undefined;
     const url = chapter.id.split(":").slice(3).join(":");
     const names = new Set([chapter.name]);
     for (const disallowNonAscii of [false, true]) {
@@ -413,12 +448,14 @@ export async function importDownloads(
   } = {},
 ): Promise<DownloadsImportResult> {
   const result: DownloadsImportResult = { series: 0, chapters: 0, skipped: [], errors: [] };
+  const prefs = new Map((await store.database.prefix<{ key: string; value: unknown }>("prefs", "mihon"))
+    .map(row => [row.key, row.value]));
   const restored = new Map<string, Array<{ series: Series; source?: ReturnType<typeof sourceNames> }>>();
   for (const series of await store.listSeries()) {
     if (series.provider !== "dalvik") continue;
     const sourceId = series.id.split(":")[1];
-    const name = await store.getPref<string>(`mihonSource:${sourceId}`);
-    const source = name ? sourceNames(name) : undefined;
+    const name = prefs.get(`mihonSource:${sourceId}`);
+    const source = typeof name === "string" && name ? sourceNames(name) : undefined;
     for (const title of new Set(folderNames(series.title, mihonMangaDirName))) {
       const candidates = restored.get(title) ?? [];
       candidates.push({ series, source });
@@ -442,20 +479,16 @@ export async function importDownloads(
       const existing = await store.getSeries(seriesId);
       const oldChapters = existing === undefined ? [] : await store.listChapters(seriesId);
       const ordered = orderChapters(row.chapters);
-      const matched = match === undefined ? [] : await matchRestoredChapters(store, match.series, ordered);
+      const matched = match === undefined ? [] : await matchRestoredChapters(store, match.series, ordered, prefs);
       const matchedFiles = new Set(matched.map(({ file }) => file.path));
-      let linked = 0;
-      for (const { chapter, file } of matched) {
-        linked += await linkChapter(store, chapter.id, file);
-      }
-
+      const byName = new Map<string, Chapter | null>();
+      for (const chapter of oldChapters) byName.set(chapter.name, byName.has(chapter.name) ? null : chapter);
       const localChapters: Array<{ chapter: Chapter; file: MihonChapter }> = [];
       for (const [index, file] of ordered.entries()) {
         if (matchedFiles.has(file.path)) continue;
-        const old = oldChapters.filter((chapter) => chapter.name === file.name);
-        const id = old.length === 1 ? old[0].id : `${seriesId}:ch:${encodeURIComponent(file.path)}`;
-        const previous = old.find((chapter) => chapter.id === id);
-        const pageCount = previous?.pageCount || (file.kind === "folder" ? await countDownloadsPages(file, options.load) : 0);
+        const previous = byName.get(file.name);
+        const id = previous?.id ?? `${seriesId}:ch:${encodeURIComponent(file.path)}`;
+        const pageCount = previous?.pageCount || file.pageCount || (file.kind === "folder" ? await countDownloadsPages(file, options.load) : 0);
         if (file.kind === "folder" && pageCount === 0) continue;
         const chapter = previous ?? {
           id, seriesId, name: file.name, number: chapterNumberOf(file.name) ?? index + 1, pageCount, read: false,
@@ -483,10 +516,17 @@ export async function importDownloads(
 
       if (localChapters.length > 0) {
         await store.putChapters(seriesId, localChapters.map(({ chapter }) => chapter));
-        for (const { chapter, file } of localChapters) {
-          linked += await linkChapter(store, chapter.id, file);
-        }
       }
+      const changes = [];
+      for (const { chapter, file } of [...matched, ...localChapters]) {
+        const key = MIHON_DOWNLOAD_KEY + chapter.id;
+        const current = prefs.get(key) as MihonChapter | undefined;
+        if (current?.path === file.path && current.bytes === file.bytes) continue;
+        changes.push({ key, value: file });
+        prefs.set(key, file);
+      }
+      for (let i = 0; i < changes.length; i += 400) await store.restorePrefs(changes.slice(i, i + 400));
+      const linked = changes.length;
       if (matched.length === 0 && localChapters.length === 0) result.errors.push(`${row.title}: no readable chapter in it`);
       else if (linked === 0) result.skipped.push(row.title);
       result.chapters += linked;
@@ -496,14 +536,6 @@ export async function importDownloads(
   }
   options.onProgress?.({ title: "", done: scan.series.length, total: scan.series.length });
   return result;
-}
-
-async function linkChapter(store: LibraryStore, id: string, file: MihonChapter): Promise<number> {
-  const key = MIHON_DOWNLOAD_KEY + id;
-  const current = await store.getPref<MihonChapter>(key);
-  if (current?.path === file.path && current.bytes === file.bytes) return 0;
-  await store.setPref(key, file);
-  return 1;
 }
 
 /** The writer an export uses: the same bridge, narrowed to the one call that writes. */

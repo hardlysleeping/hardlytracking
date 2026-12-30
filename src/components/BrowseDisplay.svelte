@@ -1,6 +1,6 @@
 <script lang="ts">
   import { settings } from "../state/settings.svelte";
-  import { browseMode } from "../lib/browse-display";
+  import { browseMode, MAX_COLUMNS, type GridTitle } from "../lib/browse-display";
 
   /**
    * One display menu, expanded in place: it never opens as a popover.
@@ -11,9 +11,6 @@
    * because a shelf's shape is recognised by its picture, not by three words that all sound alike.
    */
   const mode = $derived(browseMode(settings.libraryView));
-
-  /** The placement the toggle will switch to when pressed. */
-  const otherTitle = $derived(settings.browseTitle === "below" ? "overlay" : "below");
 
   const LAYOUTS = [
     { id: "row" as const, label: "Rows", path: "M4 7h16M4 12h16M4 17h16" },
@@ -42,24 +39,47 @@
 
   {#if mode === "grid"}
     <span class="rule" aria-hidden="true"></span>
-    <div class="seg" role="group" aria-label="Title placement">
-      <!-- One control for one either/or: pressing it swaps the title under the cover and on it. -->
-      <button
-        class="opt"
-        aria-pressed={settings.browseTitle === "overlay"}
-        title={settings.browseTitle === "below" ? "Title below the cover — press to put it on the cover" : "Title on the cover — press to put it below"}
-        onclick={() => settings.set("browseTitle", otherTitle)}
-      >
-        <svg viewBox="0 0 24 24" aria-hidden="true">
-          <path d={settings.browseTitle === "below" ? "M4 4h16v10H4zM6 18h12" : "M4 4h16v14H4zM7 14h10"} />
-        </svg>
-        <span>{settings.browseTitle === "below" ? "Below" : "On cover"}</span>
-      </button>
-    </div>
+    <label class="placement">
+      Titles
+      <select value={settings.browseTitle} onchange={(event) => settings.set("browseTitle", event.currentTarget.value as GridTitle)}>
+        <option value="below">Below</option>
+        <option value="overlay">On cover</option>
+        <option value="hidden">Hidden</option>
+      </select>
+    </label>
+  {/if}
+  {#if mode !== "row"}
+    <label class="columns">
+      <span>Columns <strong>{settings.browseColumns ? `≤ ${settings.browseColumns}` : "Auto"}</strong></span>
+      <input
+        type="range" min="0" max={MAX_COLUMNS} step="1"
+        aria-label="Columns per row"
+        aria-valuetext={settings.browseColumns ? `Up to ${settings.browseColumns}` : "Automatic"}
+        value={settings.browseColumns}
+        oninput={(event) => settings.set("browseColumns", event.currentTarget.valueAsNumber)}
+      />
+    </label>
   {/if}
 </div>
 
 <style>
+  .placement, .columns {
+    display: grid;
+    font-size: var(--t-xs);
+    color: var(--text-2);
+    padding-inline: 4px;
+  }
+  .placement select {
+    font: inherit;
+    color: var(--text-1);
+    background: var(--surface);
+    border: 1px solid var(--line);
+    border-radius: var(--r1);
+    padding: 2px;
+  }
+  .columns span { display: flex; justify-content: space-between; }
+  .columns strong { color: var(--accent-text, var(--text-1)); font-variant-numeric: tabular-nums; }
+  .columns input { margin: 0; width: 132px; min-height: 24px; accent-color: var(--accent); }
   /* The frame is what makes it one menu rather than a scatter of buttons in the tools row. */
   .menu {
     display: flex;

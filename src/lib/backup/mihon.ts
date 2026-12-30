@@ -15,7 +15,7 @@
  * BackupChapter     1 url 2 name 3 scanlator 4 read 5 bookmark 6 lastPageRead 7 dateFetch
  *                   8 dateUpload 9 chapterNumber(float) 10 sourceOrder 13 memo
  * BackupHistory     1 url 2 lastRead 3 readDuration
- * BackupCategory    1 name 2 order 3 id 100 flags
+ * BackupCategory    1 name 2 order 3 id 100 flags (Mihon sort mode) 900 hidden (Komikku)
  * BackupSource      1 name 2 sourceId(int64)
  * BackupTracking    1 syncId 2 libraryId 3 mediaIdInt 4 trackingUrl 5 title 6 lastChapterRead(float)
  *                   7 totalChapters 8 score(float) 9 status 10 startedReadingDate 11 finishedReadingDate
@@ -105,6 +105,10 @@ export interface MihonCategory {
   id: string;
   name: string;
   order: number;
+  /** Komikku stores a hidden category on field 900; absent means visible. */
+  hidden?: boolean;
+  /** Mihon's category sort-mode bits on field 100, carried through untouched. */
+  flags?: number;
 }
 
 export interface MihonSource {
@@ -265,11 +269,17 @@ export async function readTachibk(bytes: Uint8Array): Promise<MihonBackup> {
   const rawMangas = messages(top, 1).map(mangaOf);
   const mangas = rawMangas.filter((m): m is MihonManga => m !== null);
   const categories: MihonCategory[] = messages(top, 2)
-    .map((c) => ({
-      id: big(c, 3) ?? "0",
-      name: str(c, 1) ?? "",
-      order: num(c, 2) ?? 0,
-    }))
+    .map((c) => {
+      const category: MihonCategory = {
+        id: big(c, 3) ?? "0",
+        name: str(c, 1) ?? "",
+        order: num(c, 2) ?? 0,
+        hidden: bool(c, 900),
+      };
+      const flags = num(c, 100);
+      if (flags !== undefined) category.flags = flags;
+      return category;
+    })
     .filter((c) => c.name !== "");
   const sources: MihonSource[] = messages(top, 101).map((s) => ({
     sourceId: big(s, 2) ?? "0",
@@ -360,7 +370,7 @@ export function toDocument(backup: MihonBackup, options: ImportOptions): SyncDoc
       id: `c:${category.id}`,
       name: category.name,
       order: category.order,
-      hidden: false,
+      hidden: category.hidden === true,
       pinned: false,
       at,
       device,
@@ -378,6 +388,7 @@ export function toDocument(backup: MihonBackup, options: ImportOptions): SyncDoc
       id: seriesId,
       provider: "dalvik",
       title: manga.title,
+      ...(manga.favorite === false ? { favorite: false } : {}),
       categoryIds,
       at: manga.dateAdded > 0 ? manga.dateAdded : at,
       device,
@@ -397,6 +408,7 @@ export function toDocument(backup: MihonBackup, options: ImportOptions): SyncDoc
 
     for (const chapter of manga.chapters) {
       const chapterId = chapterIdOf(manga, chapter.url);
+      if (chapter.bookmark) doc.preferences.push({ key: `mihonBookmark:${chapterId}`, value: true, at, device });
       if (chapter.scanlator) {
         doc.preferences.push({ key: `mihonScanlator:${chapterId}`, value: chapter.scanlator, at, device });
       }
@@ -414,14 +426,18 @@ export function toDocument(backup: MihonBackup, options: ImportOptions): SyncDoc
       if (chapter.read) {
         doc.readState.push({ chapterId, read: true, at: at, device });
       }
+      const readAt = lastRead.get(chapter.url) ?? 0;
       if (chapter.lastPageRead > 0) {
         doc.progress.push({ chapterId, seriesId, page: chapter.lastPageRead, total: 0, at, device });
+      }
+      // The first page is page zero. A dated read there can be newer than an
+      // older chapter with a positive offset.
+      if (chapter.lastPageRead > 0 || readAt > 0) {
         // Continue Reading reads `positions`, one row per series, so the resume point has to be a
         // position as well as a progress row — a progress row alone leaves the strip empty. The
         // newest chapter with a resume point wins, because that is where the reader actually was.
-        const readAt = lastRead.get(chapter.url) ?? 0;
         const hasHistory = readAt > 0;
-        const stamp = readAt || chapter.dateFetch || at;
+        const stamp = readAt || chapter.dateFetch || 0;
         const best = resume.get(seriesId);
         if (best === undefined || (!best.hasHistory && hasHistory) || (best.hasHistory === hasHistory && stamp >= best.at)) {
           resume.set(seriesId, { chapterId, page: chapter.lastPageRead, at: stamp, hasHistory });
@@ -429,12 +445,14 @@ export function toDocument(backup: MihonBackup, options: ImportOptions): SyncDoc
       }
     }
 
-    for (const entry of manga.history) {
-      if (entry.url === "") continue;
+    // Never promote undated rows to the restore time. Collapse duplicate chapter
+    // records before writing so an older entry cannot overwrite a newer one.
+    for (const [url, stamp] of lastRead) {
+      if (!url) continue;
       doc.history.push({
         seriesId,
-        chapterId: chapterIdOf(manga, entry.url),
-        at: entry.lastRead > 0 ? entry.lastRead : at,
+        chapterId: chapterIdOf(manga, url),
+        at: stamp,
         device,
       });
     }
@@ -452,6 +470,13 @@ export function toDocument(backup: MihonBackup, options: ImportOptions): SyncDoc
 
   // History is newest-first in the app; a backup's order is not meaningful.
   doc.history.sort((a, b) => b.at - a.at);
+  // Multiple manga records can point to the same chapter. Keep the newest read.
+  const seen = new Set<string>();
+  doc.history = doc.history.filter(row => {
+    if (seen.has(row.chapterId)) return false;
+    seen.add(row.chapterId);
+    return true;
+  });
 
   for (const [seriesId, best] of resume) {
     doc.positions.push({ seriesId, chapterId: best.chapterId, page: best.page, at: best.at, device });
@@ -544,12 +569,14 @@ export async function writeTachibk(backup: MihonBackup, options: { gzip?: boolea
   const parts: Uint8Array[] = [];
   for (const manga of backup.mangas) parts.push(fieldMessage(1, mangaBody(manga)));
   for (const category of backup.categories) {
-    parts.push(
-      fieldMessage(
-        2,
-        concat([fieldString(1, category.name), fieldVarint(2, category.order), fieldVarint(3, BigInt(category.id))]),
-      ),
-    );
+    const body: Uint8Array[] = [
+      fieldString(1, category.name),
+      fieldVarint(2, category.order),
+      fieldVarint(3, BigInt(category.id)),
+    ];
+    if (category.flags !== undefined) body.push(fieldVarint(100, category.flags));
+    if (category.hidden === true) body.push(fieldBool(900, true));
+    parts.push(fieldMessage(2, concat(body)));
   }
   for (const source of backup.sources) {
     parts.push(fieldMessage(101, concat([fieldString(1, source.name), fieldVarint(2, BigInt(source.sourceId))])));

@@ -12,6 +12,7 @@
    */
   interface Props {
     series: { title: string; cover?: string; coverHeaders?: Record<string, string> };
+    hideFallbackTitle?: boolean;
     size?: "grid" | "hero" | "row";
     /**
      * The URL this tile actually resolved to, for a caller that wants the same picture elsewhere.
@@ -22,7 +23,7 @@
      */
     onresolve?: (src: string | undefined) => void;
   }
-  let { series, size = "grid", onresolve }: Props = $props();
+  let { series, size = "grid", hideFallbackTitle = false, onresolve }: Props = $props();
   let broken = $state(false);
   /**
    * Whether this URL has already been fetched again after failing once.
@@ -151,7 +152,7 @@
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v14H4zM4 15l4.5-4.5L14 16M15 5.5a1.5 1.5 0 1 0 0 3 1.5 1.5 0 0 0 0-3zM9.5 9.2h5.5" /></svg>
       <em>!</em>
     </span>
-  {:else}
+  {:else if !hideFallbackTitle}
     <span class="fallback">{series.title}</span>
   {/if}
 </div>

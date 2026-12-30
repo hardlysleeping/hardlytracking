@@ -1,3 +1,4 @@
+import tailwindcss from "@tailwindcss/vite";
 import { defineConfig } from "vite";
 import { svelte } from "@sveltejs/vite-plugin-svelte";
 import { hardlyUiSourceLocator } from "./tools/hardlyui-source-adapter.js";
@@ -25,12 +26,13 @@ const LOCAL_PROXY = process.env.HARDLYTRACKING_PROXY ?? "http://127.0.0.1:8460";
 
 export default defineConfig({
   plugins: [
+    tailwindcss(),
     // HardlyUI's dev-only source adapter: element coordinates plus reviewed
     // source writes. Opt-in so an ordinary `npm run dev` is byte-for-byte the
     // app everyone else runs, and `enforce: "pre"` keeps its attributes out of
     // the Svelte compiler's output.
-    ...(process.env.VITE_HARDLYUI_SOURCE === "1" ? [hardlyUiSourceLocator()] : []),
-    svelte(),
+    ...process.env.VITE_HARDLYUI_SOURCE === "1" ? [hardlyUiSourceLocator()] : [],
+    svelte()
   ],
   // HardlySyncing's two values are spelled `PUBLIC_SUPABASE_URL` /
   // `PUBLIC_SUPABASE_ANON_KEY` — the same names HardlyReader reads, because it is

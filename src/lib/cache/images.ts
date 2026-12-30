@@ -46,6 +46,10 @@ const MAX_IMAGE_BYTES = 12 * 1024 * 1024;
  * re-download.
  */
 const MAX_LIVE_URLS = 160;
+/** A cover drawn again within this window needs no metadata rewrite; one minute is plenty. */
+const TOUCH_INTERVAL_MS = 60_000;
+/** Coalesce eviction scans: a screenful of covers must not read the whole index per image. */
+const PRUNE_DELAY_MS = 300;
 /** Covers are small; a page image is not. Refuse absurd things rather than fill the disk. */
 const ALLOWED = /^image\//i;
 /**
@@ -80,6 +84,9 @@ export class ImageCache {
    * still loses the race (the bytes are in the database, so that is a re-read, never a re-download).
    */
   private retiring: string[] = [];
+  /** Last metadata touch per URL, so scrolling over cached covers is not a database write per tile. */
+  private touchedAt = new Map<string, number>();
+  private pruneTimer: ReturnType<typeof setTimeout> | null = null;
   policy: CachePolicy = { ...CACHE_POLICY_DEFAULT };
 
   attach(db: Database, policy?: Partial<CachePolicy>, fetcher?: (input: string, init?: RequestInit) => Promise<Response>): void {
@@ -172,7 +179,7 @@ export class ImageCache {
         const objectUrl = URL.createObjectURL(blob);
         this.urls.set(url, objectUrl);
         this.trimLive();
-        void this.prune();
+        this.schedulePrune();
         return objectUrl;
       } catch {
         return url; // a cache miss is not an error: the plain URL still renders
@@ -199,7 +206,7 @@ export class ImageCache {
     this.urls.set(key, objectUrl);
     this.trimLive();
     await this.keep(key, blob);
-    void this.prune();
+    this.schedulePrune();
     return true;
   }
 
@@ -253,10 +260,25 @@ export class ImageCache {
    */
   private async touch(url: string): Promise<void> {
     if (this.db === null) return;
+    const now = Date.now();
+    const previous = this.touchedAt.get(url);
+    if (previous !== undefined && now - previous < TOUCH_INTERVAL_MS) return;
+    this.touchedAt.set(url, now);
     const row = await this.db.get<ImageRow>("imageCache", url);
     if (row === undefined) return;
     const { blob: _blob, ...metadata } = row;
-    await this.db.put("imageCache", { ...metadata, usedAt: Date.now() } as unknown as Record<string, unknown>);
+    await this.db.put("imageCache", { ...metadata, usedAt: now } as unknown as Record<string, unknown>);
+  }
+
+  /** Queue one eviction pass after a burst of new pictures instead of scanning per picture. */
+  private schedulePrune(): void {
+    if (this.pruneTimer !== null) return;
+    const timer = setTimeout(() => {
+      this.pruneTimer = null;
+      void this.prune();
+    }, PRUNE_DELAY_MS);
+    (timer as { unref?: () => void }).unref?.();
+    this.pruneTimer = timer;
   }
 
   /** Enforce the ceiling. Never touches anything pinned; reports what it removed. */
@@ -291,6 +313,10 @@ export class ImageCache {
   }
 
   async prune(): Promise<{ removed: number; freed: number }> {
+    if (this.pruneTimer !== null) {
+      clearTimeout(this.pruneTimer);
+      this.pruneTimer = null;
+    }
     if (this.db === null) return { removed: 0, freed: 0 };
     const entries = await this.entries();
     const doomed = planEviction(entries, this.policy);
@@ -311,6 +337,10 @@ export class ImageCache {
 
   /** Clear every cached copy. The library is untouched — this only drops pictures. */
   async clear(): Promise<{ removed: number; freed: number }> {
+    if (this.pruneTimer !== null) {
+      clearTimeout(this.pruneTimer);
+      this.pruneTimer = null;
+    }
     if (this.db === null) return { removed: 0, freed: 0 };
     const rows = await this.db.all<ImageRow>("imageCache");
     let freed = 0;
@@ -323,6 +353,7 @@ export class ImageCache {
     for (const url of this.retiring) URL.revokeObjectURL(url);
     this.retiring = [];
     this.urls.clear();
+    this.touchedAt.clear();
     return { removed: rows.length, freed };
   }
 }
