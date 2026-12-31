@@ -16,6 +16,10 @@ were and offers it back.
   <img src="docs/app-store/screenshots/iphone-6.5/00-welcome.png" width="200" alt="Welcome screen">
   <img src="docs/app-store/screenshots/iphone-6.5/01-library.png" width="200" alt="Library">
   <img src="docs/app-store/screenshots/iphone-6.5/02-series.png" width="200" alt="Series page">
+</p>
+<p align="center">
+  <img src="docs/app-store/screenshots/iphone-6.5/03-whats-new.png" width="200" alt="What's New sheet">
+  <img src="docs/app-store/screenshots/iphone-6.5/04-settings.png" width="200" alt="Library settings with symbol toggles">
   <img src="docs/app-store/screenshots/iphone-6.5/05-reader.png" width="200" alt="Reader">
 </p>
 
