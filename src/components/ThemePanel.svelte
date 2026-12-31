@@ -3,6 +3,7 @@
   import { appearance, THEME_OPTIONS } from "../lib/theme.svelte";
   import { MAX_BG_BLUR, MAX_BG_DIM, type ColourKey } from "../lib/theme-model";
   import { backgroundFromFile } from "../lib/theme-background";
+  import SymbolMorphToggle from "./SymbolMorphToggle.svelte";
   let error = $state("");
   let busy = $state(false);
   let generation = 0;
@@ -45,7 +46,15 @@
         <button class="chip" class:on={appearance.theme === mode.id} aria-pressed={appearance.theme === mode.id} onclick={() => appearance.apply(mode.id)}>{mode.label}</button>
       {/each}
     </div>
-    <label class="toggle"><input type="checkbox" checked={appearance.current.accentEdges} onchange={e => appearance.set("accentEdges", e.currentTarget.checked)} />Accent-colored edges</label>
+    <div class="toggle">
+      <SymbolMorphToggle
+        symbol="accentEdges"
+        checked={appearance.current.accentEdges}
+        label="Accent-colored edges"
+        onchange={(checked) => appearance.set("accentEdges", checked)}
+      />
+      <span>Accent-colored edges</span>
+    </div>
 
   </fieldset>
   <fieldset>
@@ -78,7 +87,15 @@
     <p>Local to this device. Images are resized before saving; no upload. Solid reading layers keep text readable over any color or photo.</p>
     <label class="slider">Blur <output>{appearance.current.bgBlur}px</output><input aria-label="Background blur" type="range" min="0" max={MAX_BG_BLUR} step="1" value={appearance.current.bgBlur} oninput={e => appearance.set("bgBlur", +e.currentTarget.value)} /></label>
     <label class="slider">Dim <output>{appearance.current.bgDim}%</output><input aria-label="Background dim" type="range" min="0" max={MAX_BG_DIM} step="1" value={appearance.current.bgDim} oninput={e => appearance.set("bgDim", +e.currentTarget.value)} /></label>
-    <label class="toggle"><input type="checkbox" checked={appearance.current.bgGlass} onchange={e => appearance.set("bgGlass", e.currentTarget.checked)} />Glass panels</label>
+    <div class="toggle">
+      <SymbolMorphToggle
+        symbol="glassPanels"
+        checked={appearance.current.bgGlass}
+        label="Glass panels"
+        onchange={(checked) => appearance.set("bgGlass", checked)}
+      />
+      <span>Glass panels</span>
+    </div>
   </fieldset>
   {#if error || appearance.storageError}<p role="alert">{error || appearance.storageError}</p>{/if}
   <button class="btn" onclick={reset}>Reset all theme settings</button>
@@ -91,7 +108,6 @@
   p { color: var(--text-2); font-size: var(--t-sm); margin: var(--s2) 0 var(--s3); }
   .modes, .row, .toggle, .preview { display: flex; align-items: center; gap: var(--s2); flex-wrap: wrap; }
   .toggle { margin-top: var(--s3); }
-  .toggle input { width: 20px; height: 20px; flex: none; }
   .palette { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 200px), 1fr)); gap: var(--s2); }
   .swatch { min-width: 0; display: flex; justify-content: space-between; align-items: center; gap: var(--s2); padding: var(--s2); background: var(--surface); border-radius: var(--r1); }
   small { display: block; color: var(--text-2); font-size: var(--t-sm); }

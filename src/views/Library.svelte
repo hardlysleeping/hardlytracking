@@ -31,6 +31,7 @@
   import { applyCollection, collectionState, hiddenBy, selectAll } from "../lib/library/selection";
   import { BADGE_KINDS, DEFAULT_BADGES, badgeList, type Badge } from "../lib/library/badges";
   import Sheet from "../components/Sheet.svelte";
+  import SymbolMorphToggle from "../components/SymbolMorphToggle.svelte";
   import LibraryHeader from "../components/LibraryHeader.svelte";
   import LibrarySettingsPanel from "../components/LibrarySettingsPanel.svelte";
   import PageMenu from "../components/PageMenu.svelte";
@@ -1373,10 +1374,15 @@
 
 <Sheet open={displayOpen} title="Display" onclose={() => (displayOpen = false)}>
   <div class="rows">
-    <label class="row">
+    <div class="row">
       <span>Show “Continue reading”</span>
-      <input type="checkbox" checked={settings.showContinue} onchange={(event) => settings.set("showContinue", event.currentTarget.checked)} />
-    </label>
+      <SymbolMorphToggle
+        symbol="continue"
+        checked={settings.showContinue}
+        label="Show “Continue reading”"
+        onchange={(checked) => settings.set("showContinue", checked)}
+      />
+    </div>
     <div class="row badgeset">
       <span>Badges</span>
       <div class="badgegrid">

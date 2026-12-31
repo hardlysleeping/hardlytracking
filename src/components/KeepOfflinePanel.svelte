@@ -10,6 +10,7 @@
   import { downloads } from "../state/downloads.svelte";
   import { settings } from "../state/settings.svelte";
   import { describeKeepPolicy } from "../lib/offline/policy";
+  import SymbolMorphToggle from "./SymbolMorphToggle.svelte";
 
   /** What the last keep pass did, so the button's tap is answered. */
   let note = $state<string | null>(null);
@@ -54,17 +55,18 @@
   }
 </script>
 
-<label class="row">
+<div class="row">
   <span>
     Keep new titles offline
     <small>When a title is added to the library, fetch its issues in the background.</small>
   </span>
-  <input
-    type="checkbox"
+  <SymbolMorphToggle
+    symbol="keepOnAdd"
     checked={settings.keepOnAdd}
-    onchange={(event) => settings.set("keepOnAdd", event.currentTarget.checked)}
+    label="Keep new titles offline"
+    onchange={(checked) => settings.set("keepOnAdd", checked)}
   />
-</label>
+</div>
 
 {#if categories.items.length > 0}
   <div class="keepcats">

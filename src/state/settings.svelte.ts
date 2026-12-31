@@ -232,6 +232,12 @@ export interface Prefs {
   privacyBandCollapsed: boolean;
   /** The first-run screen has been seen; it never shows again. */
   welcomed: boolean;
+  /** The last app version whose What's New sheet was dismissed; empty until one is shown. */
+  whatsNewSeen: string;
+  /** Show the What's New sheet once after a new version is installed. */
+  whatsNewEnabled: boolean;
+  /** Use the symbol-morph switch instead of the plain checkbox in settings rows. */
+  animateToggleSymbols: boolean;
   /**
    * The optional BYOK AI provider (Settings → AI). A provider id, never a key: the key is kept in
    * the secret store (`lib/ai/secrets.ts`) and is deliberately not a preference, so no export,
@@ -319,6 +325,9 @@ class Settings {
    * so restoring a backup does not re-show the welcome to someone who has used the app for months.
    */
   welcomed = $state(false);
+  whatsNewSeen = $state("");
+  whatsNewEnabled = $state(true);
+  animateToggleSymbols = $state(true);
   /** Which provider AI actions call; no key lives here — see `lib/ai/secrets.ts`. */
   aiProvider = $state<AiProviderId>("openai");
   aiModel = $state<Record<string, string>>({});
@@ -405,6 +414,10 @@ class Settings {
     this.privacyPin = pinRecordOf(await read<unknown>("privacyPin", ""));
     this.privacyBandCollapsed = (await read<boolean>("privacyBandCollapsed", false)) === true;
     this.welcomed = await read("welcomed", this.welcomed);
+    const seen = await read<unknown>("whatsNewSeen", this.whatsNewSeen);
+    this.whatsNewSeen = typeof seen === "string" ? seen : "";
+    this.whatsNewEnabled = (await read<boolean>("whatsNewEnabled", this.whatsNewEnabled)) === true;
+    this.animateToggleSymbols = (await read<boolean>("animateToggleSymbols", this.animateToggleSymbols)) !== false;
     this.aiProvider = aiProviderOf(await read<unknown>("aiProvider", this.aiProvider));
     this.aiModel = aiModelsOf(await read<unknown>("aiModel", this.aiModel));
     this.aiBaseUrl = aiBaseUrlOf(await read<unknown>("aiBaseUrl", this.aiBaseUrl));

@@ -34,6 +34,9 @@
   import GlobalWarning from "./components/GlobalWarning.svelte";
   import { notices } from "./state/notices.svelte";
   import SlowNotice from "./components/SlowNotice.svelte";
+  import WhatsNewSheet from "./components/WhatsNewSheet.svelte";
+  import { whatsNew } from "./state/whats-new.svelte";
+  import { shouldShowWhatsNew } from "./lib/whats-new";
 
   import { bootReport, library } from "./state/library.svelte";
   import { appVersion } from "./lib/app-info";
@@ -166,6 +169,22 @@ import { sourceMarks } from "./state/source-marks.svelte";
     const repo = repoFromLocation(location.href);
     return repo !== null && isFetchableRepo(repo);
   })();
+
+  /**
+   * One What's New sheet per app version, after an existing install has opened.
+   *
+   * A first-run user gets Welcome instead, and a link launch stays on what it opened for. The sheet
+   * marks its version when dismissed, so it does not reopen on the next launch of the same build.
+   */
+  let whatsNewChecked = false;
+  $effect(() => {
+    if (whatsNewChecked) return;
+    if (!settings.ready || !settings.welcomed || arrivedByLink || !library.ready) return;
+    whatsNewChecked = true;
+    if (!settings.whatsNewEnabled) return;
+    const version = appVersion();
+    if (shouldShowWhatsNew(version, settings.whatsNewSeen)) whatsNew.show();
+  });
 
   /**
    * Take an install link's payload out of the address bar, wherever it sits.
@@ -340,6 +359,8 @@ import { sourceMarks } from "./state/source-marks.svelte";
   happens — a chip that only mounts after it cannot say the first file is still being read.
 -->
 <SlowNotice />
+
+<WhatsNewSheet open={whatsNew.open} onclose={() => whatsNew.dismiss()} />
 
 {#if route.name !== "backup" && !backup.dismissed && (backup.busy || backup.error || backup.pending || backup.notice)}
   <div class="backup-status" role="status">

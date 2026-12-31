@@ -12,6 +12,8 @@
   import { inbox } from "../state/inbox.svelte";
   import { plugins } from "../state/plugins.svelte";
   import { notices } from "../state/notices.svelte";
+  import { whatsNew } from "../state/whats-new.svelte";
+  import { appVersion } from "../lib/app-info";
   import { noticeTime } from "../lib/notice-log";
   import { go } from "../lib/nav";
   import { onMount } from "svelte";
@@ -20,6 +22,7 @@
   import TrackersPanel from "../components/TrackersPanel.svelte";
   import LibrarySettingsPanel from "../components/LibrarySettingsPanel.svelte";
   import HistorySettingsPanel from "../components/HistorySettingsPanel.svelte";
+  import SymbolMorphToggle from "../components/SymbolMorphToggle.svelte";
   import { hostInfo, hostToken, htServerEnabled, pairingLink, remoteHost, type HostInfo } from "../lib/host";
   import { imageCache } from "../lib/cache/images";
   import { CACHE_LIMIT_CHOICES, describeCache, formatBytes, type CacheEntry } from "../lib/cache/policy";
@@ -280,35 +283,42 @@ import AiPanel from "../components/AiPanel.svelte";
       <span>Page spacing</span>
       <input type="range" min="0" max="24" step="2" value={settings.pageGap} oninput={(event) => settings.set("pageGap", Number(event.currentTarget.value))} />
     </label>
-    <label class="row">
+    <div class="row">
       <span>Tap zones turn pages</span>
-      <input type="checkbox" checked={settings.tapZones} onchange={(event) => settings.set("tapZones", event.currentTarget.checked)} />
-    </label>
-    <label class="row">
+      <SymbolMorphToggle
+        symbol="tapZones"
+        checked={settings.tapZones}
+        label="Tap zones turn pages"
+        onchange={(checked) => settings.set("tapZones", checked)}
+      />
+    </div>
+    <div class="row">
       <span>
         Continue to the next unread chapter
         <em class="sub">Marking a chapter read points Continue at the next unread one. Off, it stays where you left it.</em>
       </span>
-      <input
-        type="checkbox"
+      <SymbolMorphToggle
+        symbol="continueNext"
         checked={settings.continueAfterFinish === "next-unread"}
-        onchange={(event) => settings.set("continueAfterFinish", event.currentTarget.checked ? "next-unread" : "hold")}
+        label="Continue to the next unread chapter"
+        onchange={(checked) => settings.set("continueAfterFinish", checked ? "next-unread" : "hold")}
       />
-    </label>
-    <label class="row">
+    </div>
+    <div class="row">
       <span>
         Keep the screen awake
         {#if !wakeLockSupported}
           <em class="sub">This device does not let the app hold the screen on, so the switch has no effect here.</em>
         {/if}
       </span>
-      <input
-        type="checkbox"
+      <SymbolMorphToggle
+        symbol="keepAwake"
         checked={settings.keepAwake}
+        label="Keep the screen awake"
         disabled={!wakeLockSupported}
-        onchange={(event) => settings.set("keepAwake", event.currentTarget.checked)}
+        onchange={(checked) => settings.set("keepAwake", checked)}
       />
-    </label>
+    </div>
   </details>
   <details class="group">
     <summary><h2>Layout &amp; navigation</h2></summary>
@@ -327,14 +337,24 @@ import AiPanel from "../components/AiPanel.svelte";
         {/each}
       </div>
     </div>
-    <label class="row">
+    <div class="row">
       <span>Maximize space<em class="sub">Hides the screen heading and the Continue strip; every control stays one tap away.</em></span>
-      <input
-        type="checkbox"
+      <SymbolMorphToggle
+        symbol="maximizeSpace"
         checked={settings.maximizeSpace}
-        onchange={(event) => settings.set("maximizeSpace", event.currentTarget.checked)}
+        label="Maximize space"
+        onchange={(checked) => settings.set("maximizeSpace", checked)}
       />
-    </label>
+    </div>
+    <div class="row">
+      <span>Animate toggle symbols<em class="sub">Morph the icon when a switch changes. Off restores plain checkboxes.</em></span>
+      <SymbolMorphToggle
+        symbol="animate"
+        checked={settings.animateToggleSymbols}
+        label="Animate toggle symbols"
+        onchange={(checked) => settings.set("animateToggleSymbols", checked)}
+      />
+    </div>
     <div class="row">
       <span>Back/forward corner<em class="sub">Where the floating back and forward buttons sit on a phone. They only appear when there is history to move through.</em></span>
       <div class="chips">
@@ -500,18 +520,19 @@ import AiPanel from "../components/AiPanel.svelte";
         {/each}
       </select>
     </label>
-    <label class="row">
+    <div class="row">
       <span>Cache cover and page images<em class="sub">Off means every image is fetched again.</em></span>
-      <input
-        type="checkbox"
+      <SymbolMorphToggle
+        symbol="cacheImages"
         checked={settings.cacheImages}
-        onchange={(event) => {
-          settings.set("cacheImages", event.currentTarget.checked);
-          imageCache.setPolicy({ cacheImages: event.currentTarget.checked });
+        label="Cache cover and page images"
+        onchange={(checked) => {
+          settings.set("cacheImages", checked);
+          imageCache.setPolicy({ cacheImages: checked });
           void refreshCache();
         }}
       />
-    </label>
+    </div>
     <button class="row link" onclick={() => void clearImages()}>
       <span>Clear cached images</span>
       <span class="chev">›</span>
@@ -640,6 +661,8 @@ import AiPanel from "../components/AiPanel.svelte";
     {/if}
   </section>
   </details>
+
+  <button class="btn ghost whatsnew-link" onclick={() => whatsNew.show()}>What’s New in {appVersion()}</button>
 
   <p class="about">
     HardlyTracking · a Mihon/Komikku-compatible reader. Your library, history and downloads live on
@@ -784,6 +807,10 @@ import AiPanel from "../components/AiPanel.svelte";
   .what {
     font-size: var(--t-sm);
     overflow-wrap: anywhere;
+  }
+
+  .whatsnew-link {
+    margin-top: var(--s4);
   }
 
   .about {

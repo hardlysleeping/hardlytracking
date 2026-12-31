@@ -28,6 +28,7 @@
   import { BOOK_DEADLINE_MS, RUNTIME_DEADLINE_MS, withDeadline } from "../lib/deadline";
   import { INACTIVITY_TIMEOUT_MS, sessionEndAt, shouldEndForBackground, type SessionClose } from "../lib/history";
   import Sheet from "../components/Sheet.svelte";
+  import SymbolMorphToggle from "../components/SymbolMorphToggle.svelte";
   import { sheetOpen } from "../lib/sheet";
   import { plugins } from "../state/plugins.svelte";
   import { READ_AHEAD_CHOICES, readAheadOf } from "../lib/reader-ahead";
@@ -1246,24 +1247,30 @@
     <span>Page spacing</span>
     <input type="range" min="0" max="24" step="2" value={settings.pageGap} oninput={(event) => settings.set("pageGap", Number(event.currentTarget.value))} />
   </label>
-  <label class="row">
+  <div class="row">
     <span>Tap zones turn pages</span>
-    <input type="checkbox" checked={settings.tapZones} onchange={(event) => settings.set("tapZones", event.currentTarget.checked)} />
-  </label>
-  <label class="row">
+    <SymbolMorphToggle
+      symbol="tapZones"
+      checked={settings.tapZones}
+      label="Tap zones turn pages"
+      onchange={(checked) => settings.set("tapZones", checked)}
+    />
+  </div>
+  <div class="row">
     <span>
       Keep the screen awake
       {#if !wakeLockSupported}
         <small class="hintline">This device does not let the app hold the screen on, so the switch has no effect here.</small>
       {/if}
     </span>
-    <input
-      type="checkbox"
+    <SymbolMorphToggle
+      symbol="keepAwake"
       checked={settings.keepAwake}
+      label="Keep the screen awake"
       disabled={!wakeLockSupported}
-      onchange={(event) => settings.set("keepAwake", event.currentTarget.checked)}
+      onchange={(checked) => settings.set("keepAwake", checked)}
     />
-  </label>
+  </div>
   {#if pluginActions.length > 0}
     <!--
       A plugin's reader entry, in the sheet the reader already opens. It cannot draw over the page:

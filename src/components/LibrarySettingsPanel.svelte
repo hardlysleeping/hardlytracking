@@ -9,6 +9,7 @@
    */
   import { settings } from "../state/settings.svelte";
   import BrowseDisplay from "./BrowseDisplay.svelte";
+  import SymbolMorphToggle from "./SymbolMorphToggle.svelte";
   import { PANE_CHOICES } from "../lib/view-options";
   import { LIBRARY_SECTIONS, moveItem } from "../lib/nav-order";
 
@@ -52,15 +53,35 @@
       {/each}
     </select>
   </label>
-  <label class="row">
+  <div class="row">
     <span>Stack panes<em class="sub">Across all views, place the last two panes one above the other.</em></span>
-    <input type="checkbox" checked={settings.stackedPanes} onchange={(event) => settings.set("stackedPanes", event.currentTarget.checked)} />
-  </label>
+    <SymbolMorphToggle
+      symbol="stackPanes"
+      checked={settings.stackedPanes}
+      label="Stack panes"
+      onchange={(checked) => settings.set("stackedPanes", checked)}
+    />
+  </div>
 
-  <label class="row">
+  <div class="row">
     <span>Show “Continue reading”</span>
-    <input type="checkbox" checked={settings.showContinue} onchange={(event) => settings.set("showContinue", event.currentTarget.checked)} />
-  </label>
+    <SymbolMorphToggle
+      symbol="continue"
+      checked={settings.showContinue}
+      label="Show “Continue reading”"
+      onchange={(checked) => settings.set("showContinue", checked)}
+    />
+  </div>
+
+  <div class="row">
+    <span>Show “What’s New” after updates<em class="sub">Show the highlights once for each new app version.</em></span>
+    <SymbolMorphToggle
+      symbol="whatsNew"
+      checked={settings.whatsNewEnabled}
+      label="Show “What’s New” after updates"
+      onchange={(checked) => settings.set("whatsNewEnabled", checked)}
+    />
+  </div>
 
   <!--
     The section tabs, above the shelf: reordered here because it is a library option, not a

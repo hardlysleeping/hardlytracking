@@ -13,6 +13,10 @@ the numbers are from that release.
 `Cargo.toml` drifted to 0.5.1 while 0.5.4 shipped, because nothing builds from it directly — bump it
 with the rest so `grep 0.5.` does not tell two stories.
 
+Add the new version's highlights to `src/lib/whats-new.ts`. The What's New sheet opens once per
+newer app version; `tests/unit/whats-new.test.mjs` fails when the `package.json` version has no
+entry, so this is part of the version bump, not an afterthought.
+
 `CFBundleVersion` is not among them: the IPA workflow sets the build number itself, which is why the
 same release can be build 24, 25 or 26 while the marketing version stays put.
 

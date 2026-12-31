@@ -9,6 +9,7 @@
   import { settings } from "../state/settings.svelte";
   import { library } from "../state/library.svelte";
   import { PANE_CHOICES } from "../lib/view-options";
+  import SymbolMorphToggle from "./SymbolMorphToggle.svelte";
 
   let clearing = $state<"all" | "range" | null>(null);
   let cleared = $state<string | null>(null);
@@ -74,10 +75,15 @@
 </script>
 
 <div class="panelbody" data-panel="history" aria-label="History settings">
-  <label class="row">
+  <div class="row">
     <span>Pause reading history<em class="sub">No new sessions and no new history entries — incognito reading. Progress, read marks and Continue Reading keep working.</em></span>
-    <input type="checkbox" checked={settings.historyPaused} onchange={(event) => settings.set("historyPaused", event.currentTarget.checked)} />
-  </label>
+    <SymbolMorphToggle
+      symbol="pauseHistory"
+      checked={settings.historyPaused}
+      label="Pause reading history"
+      onchange={(checked) => settings.set("historyPaused", checked)}
+    />
+  </div>
 
   <label class="row">
     <span>Keep reading history<em class="sub">Applies to reading sessions only. Progress, read marks, categories, bookmarks and downloads are never deleted by retention.</em></span>
@@ -136,10 +142,15 @@
       {/each}
     </select>
   </label>
-  <label class="row">
+  <div class="row">
     <span>Stack panes<em class="sub">Across all views, place the last two panes one above the other.</em></span>
-    <input type="checkbox" checked={settings.stackedPanes} onchange={(event) => settings.set("stackedPanes", event.currentTarget.checked)} />
-  </label>
+    <SymbolMorphToggle
+      symbol="stackPanes"
+      checked={settings.stackedPanes}
+      label="Stack panes"
+      onchange={(checked) => settings.set("stackedPanes", checked)}
+    />
+  </div>
 
   {#if clearing === null}
     <button class="row link" onclick={() => (clearing = "all")}>

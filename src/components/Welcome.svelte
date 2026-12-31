@@ -15,10 +15,14 @@
   import AddFiles from "./AddFiles.svelte";
   import { settings } from "../state/settings.svelte";
   import { go } from "../lib/nav";
+  import { appVersion } from "../lib/app-info";
 
   /** Write the flag and land somewhere — the screen is a start, not a gate. */
   function done(then?: () => void): void {
     settings.set("welcomed", true);
+    // The first-run screen already introduced the app. Start the What's New history here so a new
+    // user does not get two sheets back to back; the next version's update will show theirs.
+    settings.set("whatsNewSeen", appVersion());
     then?.();
   }
 </script>
