@@ -123,6 +123,8 @@ export interface Prefs {
   continueDismissed: string[];
   readerMode: ReaderMode;
   readerFit: Fit;
+  /** Optional magazine-style page turn in Vertical and Two pages modes. */
+  readerPageTurn: boolean;
   /**
    * Page size per title, 0.5–1, keyed by series id.
    *
@@ -280,6 +282,7 @@ class Settings {
 
   readerMode = $state<ReaderMode>("vertical");
   readerFit = $state<Fit>("width");
+  readerPageTurn = $state(false);
   readerScale = $state<Record<string, number>>({});
   readerAhead = $state<ReadAhead>(DEFAULT_READ_AHEAD);
   autoscrollSpeed = $state<AutoscrollSpeed>(DEFAULT_AUTOSCROLL_SPEED);
@@ -377,6 +380,7 @@ class Settings {
     const storedMode = await read<string>("readerMode", this.readerMode);
     this.readerMode = storedMode === "webtoon" ? "vertical" : (storedMode as ReaderMode);
     this.readerFit = await read("readerFit", this.readerFit);
+    this.readerPageTurn = (await read<unknown>("readerPageTurn", false)) === true;
     this.readerScale = scaleMapOf(await read<unknown>("readerScale", {}));
     this.readerAhead = readAheadOf(await read<unknown>("readerAhead", DEFAULT_READ_AHEAD));
     this.autoscrollSpeed = autoscrollSpeedOf(await read<unknown>("autoscrollSpeed", DEFAULT_AUTOSCROLL_SPEED));

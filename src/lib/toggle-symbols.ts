@@ -58,6 +58,10 @@ export const TOGGLE_SYMBOLS = {
     on: "M12 3l1.5 4.5L18 9l-4.5 1.5L12 15l-1.5-4.5L6 9l4.5-1.5zM5 15l.8 2.2L8 18l-2.2.8L5 21l-.8-2.2L2 18l2.2-.8zM19 14l.6 1.7L21 16l-1.4.6L19 18l-.6-1.4L17 16l1.4-.3z",
     off: "M12 3l1.5 4.5L18 9l-4.5 1.5L12 15l-1.5-4.5L6 9l4.5-1.5zM4 4l16 16",
   },
+  pageTurn: {
+    on: "M6 4h9l4 4v12H6zM15 4v4h4M9 13c2-1 4-1 6 0M13 11l2 2-2 2",
+    off: "M6 4h9l4 4v12H6zM15 4v4h4M9 13h6",
+  },
 } as const;
 
 export type ToggleSymbol = keyof typeof TOGGLE_SYMBOLS;

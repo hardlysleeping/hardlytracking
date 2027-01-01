@@ -29,6 +29,8 @@
   import { INACTIVITY_TIMEOUT_MS, sessionEndAt, shouldEndForBackground, type SessionClose } from "../lib/history";
   import Sheet from "../components/Sheet.svelte";
   import SymbolMorphToggle from "../components/SymbolMorphToggle.svelte";
+  import PageTurnOverlay from "../components/PageTurnOverlay.svelte";
+  import { HOLD_FLIP_DELAY_MS, holdFlipSpeed, pageTurnEnabled, type PageTurn, type PageTurnPiece } from "../lib/reader-motion";
   import { sheetOpen } from "../lib/sheet";
   import { plugins } from "../state/plugins.svelte";
   import { READ_AHEAD_CHOICES, readAheadOf } from "../lib/reader-ahead";
@@ -113,6 +115,8 @@
     if (saveTimer !== null) clearTimeout(saveTimer);
     flushScale();
     if (scaleTimer !== null) { clearTimeout(scaleTimer); scaleTimer = null; }
+    cancelHold();
+    finishTurn();
   });
 
   function lazyPage(node: HTMLImageElement, params: { page: Page; attempt: number }): { destroy: () => void } {
@@ -206,11 +210,114 @@
   }
 
   const tap = new ReaderTap();
+  let holdPointer: number | null = null;
+  let holdEdge: "left" | "right" | null = null;
+  let holdStartX = 0;
+  let holdStartY = 0;
+  let holdTimer: ReturnType<typeof setTimeout> | null = null;
+  let holdFrame: number | null = null;
+  let holdStartAt = 0;
+  let holdLastAt = 0;
+  let holdCarry = 0;
+  let holdActive = false;
+  let holdEngaged = false;
+
+  function cancelHold(): void {
+    if (holdTimer !== null) {
+      clearTimeout(holdTimer);
+      holdTimer = null;
+    }
+    if (holdFrame !== null) {
+      cancelAnimationFrame(holdFrame);
+      holdFrame = null;
+    }
+    holdPointer = null;
+    holdEdge = null;
+    holdActive = false;
+    holdEngaged = false;
+    holdCarry = 0;
+  }
+
+  function startHold(id: number, x: number, y: number, edge: "left" | "right"): void {
+    cancelHold();
+    holdPointer = id;
+    holdEdge = edge;
+    holdStartX = x;
+    holdStartY = y;
+    holdStartAt = performance.now();
+    holdTimer = setTimeout(() => {
+      holdTimer = null;
+      if (holdPointer !== id) return;
+      holdEngaged = true;
+      holdActive = true;
+      holdLastAt = performance.now();
+      holdFrame = requestAnimationFrame(holdFlipFrame);
+    }, HOLD_FLIP_DELAY_MS);
+  }
+
+  function holdExtent(): number {
+    const host = scroller;
+    if (host === null) return 0;
+    if (horizontal) return host.clientWidth || 1;
+    const page = host.querySelector<HTMLElement>(`[data-page="${index}"]`);
+    return (page?.offsetHeight || host.clientHeight) || 1;
+  }
+
+  function holdFlipFrame(now: number): void {
+    holdFrame = null;
+    const host = scroller;
+    if (!holdActive || holdPointer === null || holdEdge === null) return;
+    if (host === null) {
+      cancelHold();
+      return;
+    }
+    const dt = Math.min(Math.max(now - holdLastAt, 0), 64);
+    holdLastAt = now;
+    holdCarry += holdFlipSpeed(now - holdStartAt) * (dt / 1000) * holdExtent();
+    const whole = Math.floor(holdCarry);
+    if (whole > 0) {
+      holdCarry -= whole;
+      const forward = holdEdge === (rtl ? "left" : "right");
+      const sign = forward ? 1 : -1;
+      const before = horizontal ? host.scrollLeft : host.scrollTop;
+      if (horizontal) host.scrollBy({ left: sign * whole * (rtl ? -1 : 1), behavior: "instant" });
+      else host.scrollBy({ top: sign * whole, behavior: "instant" });
+      const after = horizontal ? host.scrollLeft : host.scrollTop;
+      if (after === before) {
+        holdActive = false;
+        return;
+      }
+    }
+    holdFrame = requestAnimationFrame(holdFlipFrame);
+  }
+
   function surfaceDown(event: PointerEvent): void {
     if (event.button !== 0) return;
     tap.down(event.pointerId, event.clientX, event.clientY);
+    if (chrome || settingsOpen || !settings.tapZones) return;
+    const host = event.currentTarget as HTMLElement;
+    const fraction = (event.clientX - host.getBoundingClientRect().left) / host.clientWidth;
+    if (fraction < .32 || fraction > .68) {
+      startHold(event.pointerId, event.clientX, event.clientY, fraction < .32 ? "left" : "right");
+    }
   }
+
+  function surfaceMove(event: PointerEvent): void {
+    tap.move(event.pointerId, event.clientX, event.clientY);
+    if (holdPointer === event.pointerId && Math.hypot(event.clientX - holdStartX, event.clientY - holdStartY) > 10) {
+      cancelHold();
+    }
+  }
+
   function surfaceUp(event: PointerEvent): void {
+    if (holdPointer === event.pointerId) {
+      const engaged = holdEngaged;
+      cancelHold();
+      if (engaged) {
+        tap.up(event.pointerId, event.clientX, event.clientY);
+        return;
+      }
+    }
     if (!tap.up(event.pointerId, event.clientX, event.clientY) || settingsOpen) return;
     const host = event.currentTarget as HTMLElement;
     const fraction = (event.clientX - host.getBoundingClientRect().left) / host.clientWidth;
@@ -237,6 +344,10 @@
   let hideTimer: ReturnType<typeof setTimeout> | null = null;
 
   let scroller = $state<HTMLDivElement | null>(null);
+
+  let turning = $state<PageTurn | null>(null);
+  let turningActive = $state(false);
+  let turnTimer: ReturnType<typeof setTimeout> | null = null;
 
   /**
    * The pages currently intersecting the scroller, as the intersection observer last reported them.
@@ -295,11 +406,18 @@
    * touches the page, when the app goes away and when the reader leaves — a page that keeps
    * scrolling under a hidden screen is a bug, not a feature.
    */
+  /** Autoscroll only makes sense where the page scrolls vertically as one column. */
+  const canAutoscroll = $derived(settings.readerMode === "vertical");
+
   let autoRunning = $state(false);
   let autoFrame: number | null = null;
   let autoLast = 0;
   /** Sub-pixel remainder, so a slow pace is not rounded away frame by frame. */
   let autoCarry = 0;
+  let autoMenuOpen = $state(false);
+  let autoHoldTimer: ReturnType<typeof setTimeout> | null = null;
+  let autoPress: { id: number; x: number; y: number } | null = null;
+  let autoSuppressClick = false;
 
   function stopAuto(): void {
     autoRunning = false;
@@ -343,6 +461,45 @@
     else startAuto();
   }
 
+  function clearAutoPress(): void {
+    if (autoHoldTimer !== null) {
+      clearTimeout(autoHoldTimer);
+      autoHoldTimer = null;
+    }
+    autoPress = null;
+  }
+
+  function openAutoMenu(suppressClick = true): void {
+    if (!canAutoscroll) return;
+    autoSuppressClick = suppressClick;
+    clearAutoPress();
+    autoMenuOpen = true;
+  }
+
+  function autoPointerDown(event: PointerEvent): void {
+    if (event.button !== 0) return;
+    clearAutoPress();
+    autoSuppressClick = false;
+    autoPress = { id: event.pointerId, x: event.clientX, y: event.clientY };
+    autoHoldTimer = setTimeout(() => {
+      autoHoldTimer = null;
+      if (autoPress?.id === event.pointerId) openAutoMenu(true);
+    }, 450);
+  }
+
+  function autoPointerMove(event: PointerEvent): void {
+    if (autoPress?.id !== event.pointerId) return;
+    if (Math.hypot(event.clientX - autoPress.x, event.clientY - autoPress.y) > 10) clearAutoPress();
+  }
+
+  function autoClick(): void {
+    if (autoSuppressClick) {
+      autoSuppressClick = false;
+      return;
+    }
+    toggleAuto();
+  }
+
   /**
    * The reader is stuck when it has nothing to read: a failed load, or a page list that came back
    * empty. Chrome hides itself on a timer, and a hidden header is a reader with no way out — so in
@@ -350,13 +507,13 @@
    */
   const stuck = $derived(busy || error !== null || pages.length === 0);
 
-  /** Autoscroll only makes sense where the page scrolls vertically as one column. */
-  const canAutoscroll = $derived(settings.readerMode === "vertical");
-
   // A mode change or a new chapter ends the run: the page it was scrolling no longer exists.
   $effect(() => {
     void settings.readerMode;
     return () => stopAuto();
+  });
+  $effect(() => {
+    if (!canAutoscroll) autoMenuOpen = false;
   });
   let saveTimer: ReturnType<typeof setTimeout> | null = null;
 
@@ -509,6 +666,97 @@
   const horizontal = $derived(settings.readerMode === "paged" || settings.readerMode === "ltr" || settings.readerMode === "rtl");
   const rtl = $derived(settings.readerMode === "rtl");
 
+  function prefersReducedMotion(): boolean {
+    return typeof window !== "undefined"
+      && typeof window.matchMedia === "function"
+      && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  }
+
+  /** A page's rendered image, measured inside the reading surface for the flip overlay. */
+  function pageImage(pageIndex: number): PageTurnPiece | null {
+    const host = scroller;
+    if (host === null) return null;
+    const img = host.querySelector<HTMLImageElement>(`[data-page="${pageIndex}"] img`);
+    if (img === null || !img.complete || img.naturalWidth <= 0) return null;
+    const src = img.currentSrc || img.src;
+    if (src === "") return null;
+    const hostRect = host.getBoundingClientRect();
+    const rect = img.getBoundingClientRect();
+    return {
+      src,
+      rect: {
+        left: rect.left - hostRect.left,
+        top: rect.top - hostRect.top,
+        width: rect.width,
+        height: rect.height,
+      },
+    };
+  }
+
+  function pairAt(pageIndex: number): Page[] | null {
+    return pairs.find((pair) => pair.some((page) => page.index === pageIndex)) ?? null;
+  }
+
+  function finishTurn(): void {
+    if (turnTimer !== null) {
+      clearTimeout(turnTimer);
+      turnTimer = null;
+    }
+    turning = null;
+    turningActive = false;
+  }
+
+  function startTurn(turn: PageTurn): void {
+    if (turnTimer !== null) clearTimeout(turnTimer);
+    turning = turn;
+    turningActive = false;
+    requestAnimationFrame(() => {
+      if (turning !== null) turningActive = true;
+    });
+    turnTimer = setTimeout(finishTurn, 980);
+  }
+
+  /**
+   * Try to turn one step with the CSS leaf. The old and new image rectangles are captured around an
+   * instant scroll, so the overlay starts exactly where the surface left off and hands back with no
+   * jump. Missing/not-yet-loaded images return false and take the ordinary page step.
+   */
+  function animateStep(next: number, delta: number): boolean {
+    if (!pageTurnEnabled(settings.readerMode, duo, settings.readerPageTurn, prefersReducedMotion())) return false;
+    if (scroller === null) return false;
+    if (duo) {
+      const oldPair = pairAt(index);
+      const newPair = pairAt(next);
+      if (oldPair === null || newPair === null || oldPair === newPair || oldPair.length < 2 || newPair.length < 2) return false;
+      const oldLeft = pageImage(oldPair[0].index);
+      const oldRight = pageImage(oldPair[1].index);
+      if (oldLeft === null || oldRight === null || pageImage(newPair[0].index) === null || pageImage(newPair[1].index) === null) return false;
+      const forward = pairs.indexOf(newPair) > pairs.indexOf(oldPair);
+      index = next;
+      scrollToPage(next, "instant");
+      void saveSoon();
+      const targetLeft = pageImage(newPair[0].index);
+      const targetRight = pageImage(newPair[1].index);
+      if (targetLeft === null || targetRight === null) return false;
+      const turn: PageTurn = forward
+        ? { kind: "duo", direction: "forward", under: [oldLeft, targetRight], front: oldRight, back: targetLeft }
+        : { kind: "duo", direction: "backward", under: [targetLeft, oldRight], front: targetRight, back: oldLeft };
+      startTurn(turn);
+      return true;
+    }
+    if (settings.readerMode !== "vertical") return false;
+    const old = pageImage(index);
+    if (old === null || pageImage(next) === null) return false;
+    const forward = delta > 0;
+    index = next;
+    scrollToPage(next, "instant");
+    void saveSoon();
+    const target = pageImage(next);
+    if (target === null) return false;
+    startTurn({ kind: "single", direction: forward ? "forward" : "backward", under: [target], front: old });
+    return true;
+  }
+
   $effect(() => {
     const id = chapterId;
     void seriesId; // A corrected route/profile also owns a distinct load lifecycle.
@@ -577,6 +825,7 @@
         hiddenAt = Date.now();
         // A page that scrolls itself under a hidden screen is motion nobody asked to see.
         stopAuto();
+        cancelHold();
         return;
       }
       const hidden = hiddenAt === null ? 0 : Date.now() - hiddenAt;
@@ -606,8 +855,12 @@
   function arm(): void {
     if (hideTimer !== null) clearTimeout(hideTimer);
     hideTimer = setTimeout(() => {
-      chrome = false;
       hideTimer = null;
+      if (autoMenuOpen) {
+        arm();
+        return;
+      }
+      chrome = false;
     }, 3200);
   }
 
@@ -703,6 +956,8 @@
     queue.cancel();
     // A new chapter must not wait behind an old non-abortable page producer.
     queue = new ReaderQueue();
+    cancelHold();
+    finishTurn();
     stopAuto();
     settingsOpen = false;
     chrome = true;
@@ -890,6 +1145,8 @@
   function step(delta: number): void {
     const next = Math.min(Math.max(index + delta, 0), Math.max(pages.length - 1, 0));
     if (next === index) return;
+    if (turning !== null) finishTurn();
+    if (animateStep(next, delta)) return;
     index = next;
     scrollToPage(next);
     void saveSoon();
@@ -923,6 +1180,13 @@
   const following = $derived(position >= 0 && position < chapters.length - 1 ? chapters[position + 1] : null);
 
   function onKey(event: KeyboardEvent): void {
+    if (autoMenuOpen) {
+      if (event.key === "Escape") {
+        event.preventDefault();
+        autoMenuOpen = false;
+      }
+      return;
+    }
     if (settingsOpen || sheetOpen()) return;
     // In a pane the library is still on screen beside the page, and typing in it is not a page
     // turn. The screen version has nothing else to type into, so it keeps the window.
@@ -1013,6 +1277,34 @@
         <span class="s">{pages.length > 0 ? `${index + 1} / ${pages.length}` : ""}{fromDownload ? " · offline" : ""}</span>
       </span>
     </div>
+    {#if canAutoscroll}
+      <button
+        class="btn ghost icon auto-toggle"
+        class:on={autoRunning}
+        aria-label={autoRunning ? "Pause autoscroll" : "Autoscroll"}
+        aria-pressed={autoRunning}
+        aria-haspopup="dialog"
+        aria-expanded={autoMenuOpen}
+        title="Autoscroll — hold for settings"
+        onpointerdown={autoPointerDown}
+        onpointermove={autoPointerMove}
+        onpointerup={clearAutoPress}
+        onpointercancel={clearAutoPress}
+        onclick={autoClick}
+        oncontextmenu={(event) => {
+          event.preventDefault();
+          if (!autoMenuOpen) openAutoMenu(autoPress !== null);
+        }}
+      >
+        <svg viewBox="0 0 24 24" aria-hidden="true">
+          {#if autoRunning}
+            <path d="M8 5v14M16 5v14" />
+          {:else}
+            <path d="M5 6h14M5 11h10M5 16h6M17 13v6m0 0 3-3m-3 3-3-3" />
+          {/if}
+        </svg>
+      </button>
+    {/if}
     <button class="btn ghost icon" aria-label="Mark as read" aria-pressed={read} onclick={() => void toggleRead()}>
       <svg viewBox="0 0 24 24"><path d={read ? "M5 13l4 4L19 7" : "M5 12h14"} /></svg>
     </button>
@@ -1020,6 +1312,29 @@
       <svg viewBox="0 0 24 24"><path d="M4 7h9M17 7h3M4 17h3M11 17h9M15 5v4M9 15v4" /></svg>
     </button>
   </header>
+
+  {#if autoMenuOpen && canAutoscroll}
+    <button class="auto-backdrop" aria-label="Close autoscroll settings" onclick={() => (autoMenuOpen = false)}></button>
+    <div class="auto-menu" role="dialog" aria-label="Autoscroll settings" tabindex="-1">
+      <div class="group">
+        <span class="label">Autoscroll speed</span>
+        <div class="chips" role="group" aria-label="Autoscroll speed">
+          {#each AUTOSCROLL_SPEEDS as option (option.id)}
+            <button class="chip" class:on={settings.autoscrollSpeed === option.id} onclick={() => settings.set("autoscrollSpeed", option.id)}>{option.label}</button>
+          {/each}
+        </div>
+      </div>
+      <div class="group">
+        <span class="label">Curve</span>
+        <div class="chips" role="group" aria-label="How the pace changes near the end">
+          {#each AUTOSCROLL_CURVES as option (option.id)}
+            <button class="chip" class:on={settings.autoscrollCurve === option.id} onclick={() => settings.set("autoscrollCurve", option.id)}>{option.label}</button>
+          {/each}
+        </div>
+      </div>
+      <p class="hint">Tap the top icon to start or pause. Hold it again for these settings.</p>
+    </div>
+  {/if}
 
   {#if error}
     <div class="banner">
@@ -1070,10 +1385,21 @@
         stopAuto();
         surfaceDown(event);
       }}
-      onpointermove={(event) => tap.move(event.pointerId, event.clientX, event.clientY)}
+      onpointermove={(event) => surfaceMove(event)}
       onpointerup={surfaceUp}
-      onpointercancel={() => tap.cancel()}
-      onpointerleave={(event) => { if (event.pointerType === 'mouse') tap.cancel(); }}
+      onpointercancel={() => {
+        cancelHold();
+        tap.cancel();
+      }}
+      onpointerleave={(event) => {
+        if (event.pointerType === 'mouse') {
+          cancelHold();
+          tap.cancel();
+        }
+      }}
+      oncontextmenu={(event) => {
+        if (holdPointer !== null) event.preventDefault();
+      }}
       role="region"
       aria-label="Reading surface"
       style:--gap="{settings.pageGap}px"
@@ -1141,6 +1467,8 @@
 
   {/if}
 
+  <PageTurnOverlay turn={turning} active={turningActive} ondone={finishTurn} />
+
   <footer class="chrome bottom" class:shown={chrome}>
     <div class="track">
       <span class="count">{pages.length > 0 ? `${index + 1} / ${pages.length}` : "—"}</span>
@@ -1158,16 +1486,6 @@
       />
     </div>
     <!-- Both chapter buttons sit at the bottom edge, where a thumb already is. -->
-    {#if canAutoscroll}
-      <div class="autoline">
-        <button class="btn" class:on={autoRunning} aria-pressed={autoRunning} onclick={toggleAuto}>
-          {autoRunning ? "Pause autoscroll" : "Autoscroll"}
-        </button>
-        {#if autoRunning}
-          <span class="autospeed">{AUTOSCROLL_SPEEDS.find((option) => option.id === settings.autoscrollSpeed)?.label}</span>
-        {/if}
-      </div>
-    {/if}
     <div class="turn">
       <!-- Two arrows, no words: the footer already says which chapter this is, and the label the
            buttons lost still names them to a screen reader and to a long press. -->
@@ -1247,6 +1565,15 @@
     <span>Page spacing</span>
     <input type="range" min="0" max="24" step="2" value={settings.pageGap} oninput={(event) => settings.set("pageGap", Number(event.currentTarget.value))} />
   </label>
+  <div class="row">
+    <span>Page turn animation<small class="hintline">Flip pages like a magazine in Vertical and Two pages modes.</small></span>
+    <SymbolMorphToggle
+      symbol="pageTurn"
+      checked={settings.readerPageTurn}
+      label="Page turn animation"
+      onchange={(checked) => settings.set("readerPageTurn", checked)}
+    />
+  </div>
   <div class="row">
     <span>Tap zones turn pages</span>
     <SymbolMorphToggle
@@ -1553,34 +1880,38 @@
     gap: var(--s3);
   }
 
-  /* Autoscroll sits above the chapter buttons: it is a mode, and a mode needs one control, not a
-     hidden gesture. 44 px is the smallest target a thumb can hit without aiming. */
-  .autoline {
-    display: flex;
-    align-items: center;
-    gap: var(--s2);
-    margin-bottom: var(--s2);
+  .auto-toggle {
+    touch-action: manipulation;
+    -webkit-touch-callout: none;
   }
 
-  .autoline .btn {
-    min-height: 44px;
-    flex: 1;
-    justify-content: center;
-    color: var(--text-1);
-    border-color: var(--line-strong);
-    background: color-mix(in srgb, var(--surface) 70%, transparent);
+  .auto-toggle.on {
+    color: var(--accent-text, var(--accent));
+    background: color-mix(in srgb, var(--accent) 18%, transparent);
   }
 
-  .autoline .btn.on {
-    border-color: var(--accent);
-    background: color-mix(in srgb, var(--accent) 22%, var(--surface));
+  .auto-backdrop {
+    position: absolute;
+    inset: 0;
+    z-index: 7;
+    padding: 0;
+    border: 0;
+    background: transparent;
   }
 
-  .autospeed {
-    font-size: var(--t-xs);
-    color: var(--text-3);
-    min-width: 3.5em;
-    text-align: right;
+  .auto-menu {
+    position: absolute;
+    top: calc(var(--safe-t) + 56px);
+    right: calc(var(--safe-r) + var(--s3));
+    z-index: 8;
+    width: min(320px, calc(100vw - 32px));
+    display: grid;
+    gap: var(--s3);
+    padding: var(--s3);
+    background: var(--elevated);
+    border: 1px solid var(--line);
+    border-radius: var(--r3);
+    box-shadow: var(--shadow-2);
   }
 
   .turn {

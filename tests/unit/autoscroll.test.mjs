@@ -103,11 +103,18 @@ test("the reader starts it only on request, and stops it on every exit", () => {
   assert.match(flat(reader), /if \(progress >= 1\) \{ stopAuto\(\); return; \}/);
 });
 
-test("the control is a button with a pressed state, offered only where it can work", () => {
+test("the control is a top icon with a pressed state and a hold-for-settings popup", () => {
   assert.match(flat(reader), /const canAutoscroll = \$derived\(settings\.readerMode === "vertical"\)/);
-  assert.match(flat(reader), /\{#if canAutoscroll\} <div class="autoline"> <button class="btn" class:on=\{autoRunning\} aria-pressed=\{autoRunning\} onclick=\{toggleAuto\}>/);
-  assert.match(flat(reader), /autoRunning \? "Pause autoscroll" : "Autoscroll"/);
-  // Speed and curve live in the reader's own sheet, next to the other reading preferences.
+  assert.match(flat(reader), /class="btn ghost icon auto-toggle"/);
+  assert.match(flat(reader), /aria-label=\{autoRunning \? "Pause autoscroll" : "Autoscroll"\}/);
+  assert.match(flat(reader), /aria-pressed=\{autoRunning\}/);
+  assert.doesNotMatch(flat(reader), /class="autoline"/, "the old full-width autoscroll row is gone");
+  // Holding the toggle opens the autoscroll settings; tapping still toggles the run.
+  assert.match(flat(reader), /autoHoldTimer = setTimeout\(\(\) => \{/);
+  assert.match(flat(reader), /autoMenuOpen = true/);
+  assert.match(flat(reader), /role="dialog" aria-label="Autoscroll settings"/);
+  assert.match(flat(reader), /oncontextmenu=\{\(event\) => \{[\s\S]{0,120}openAutoMenu/);
+  // Speed and curve live in both the reader sheet and the hold popup.
   assert.match(flat(reader), /aria-label="Autoscroll speed"/);
   assert.match(flat(reader), /aria-label="How the pace changes near the end"/);
 });

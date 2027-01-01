@@ -284,6 +284,15 @@ import AiPanel from "../components/AiPanel.svelte";
       <input type="range" min="0" max="24" step="2" value={settings.pageGap} oninput={(event) => settings.set("pageGap", Number(event.currentTarget.value))} />
     </label>
     <div class="row">
+      <span>Page turn animation<em class="sub">Flip pages like a magazine in Vertical and Two pages modes.</em></span>
+      <SymbolMorphToggle
+        symbol="pageTurn"
+        checked={settings.readerPageTurn}
+        label="Page turn animation"
+        onchange={(checked) => settings.set("readerPageTurn", checked)}
+      />
+    </div>
+    <div class="row">
       <span>Tap zones turn pages</span>
       <SymbolMorphToggle
         symbol="tapZones"

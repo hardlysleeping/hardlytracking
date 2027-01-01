@@ -36,8 +36,8 @@ test("the approved boolean settings use the symbol switch", () => {
   const checks = [
     [libraryPanel, ["stackPanes", "continue", "whatsNew"]],
     [historyPanel, ["pauseHistory", "stackPanes"]],
-    [settings, ["tapZones", "continueNext", "keepAwake", "maximizeSpace", "animate", "cacheImages"]],
-    [reader, ["tapZones", "keepAwake"]],
+    [settings, ["tapZones", "continueNext", "keepAwake", "maximizeSpace", "animate", "cacheImages", "pageTurn"]],
+    [reader, ["tapZones", "keepAwake", "pageTurn"]],
     [library, ["continue"]],
     [offline, ["keepOnAdd"]],
     [theme, ["accentEdges", "glassPanels"]],
