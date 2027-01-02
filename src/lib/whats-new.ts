@@ -44,6 +44,20 @@ export const WHATS_NEW: Readonly<Record<string, readonly WhatsNewFeature[]>> = {
       text: "Extensionless downloaded chapters and image pages now open directly from the Mihon downloads folder.",
     },
   ],
+  "0.7.24": [
+    {
+      icon: "backup",
+      tone: "success",
+      title: "Faster desktop startup",
+      text: "The desktop app now skips large inline book and cover files when loading shelves and settings, so booting and switching pages stays quick.",
+    },
+    {
+      icon: "panes",
+      tone: "accent",
+      title: "Full-row visibility fold",
+      text: "The visibility band folds from the whole strip, matching the reader bar instead of a small grip.",
+    },
+  ],
 };
 
 export function whatsNewFor(version: string): readonly WhatsNewFeature[] {
