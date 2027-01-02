@@ -317,6 +317,8 @@ export class LibraryStore {
 
   // Keep only aggregates in memory. Chapter images and full chapter lists never enter this cache.
   private countsCache?: ReturnType<LibraryStore["computeCounts"]>;
+  /** Book metadata without any inline file bytes, shared by Library and Search until a book write. */
+  private bookMetadataCache?: Promise<BookMetadata[]>;
   libraryCounts() {
     if (!this.countsCache) {
       const work = this.computeCounts();
@@ -1065,6 +1067,7 @@ export class LibraryStore {
     // how big is it", and the answer must not carry 300 MB of CBZ through the IPC bridge to say so.
     // The bytes live in `bookFiles`, keyed by the same series id, and are read only when a page of
     // that book is actually requested.
+    this.bookMetadataCache = undefined;
     const { blob, ...metadata } = book;
     await this.db.put("books", metadata as unknown as Record<string, unknown>);
     if (blob !== undefined) {
@@ -1090,11 +1093,23 @@ export class LibraryStore {
    * This is the call for statistics, import checks and "do I already have this title": it never
    * reads a byte of a CBZ. `getBook` is the call that needs the file.
    */
-  async listBookMetadata(): Promise<BookMetadata[]> {
-    const rows = await this.db.all<BookRow & { blob?: Blob }>("books");
-    // A row from before the split still has its file inline; drop it here rather than pretend the
-    // read was free, and let the next write move it.
-    return rows.map(({ blob: _blob, ...row }) => row);
+  listBookMetadata(): Promise<BookMetadata[]> {
+    if (this.bookMetadataCache === undefined) {
+      const work = (async (): Promise<BookMetadata[]> => {
+        // SQLite drops legacy inline blob fields before IPC; IndexedDB's all returns the documents
+        // directly and the strip below avoids holding file bytes in the cache.
+        if (this.database.allMetadata !== undefined) {
+          return this.database.allMetadata<BookMetadata>("books");
+        }
+        const rows = await this.db.all<BookRow & { blob?: Blob }>("books");
+        return rows.map(({ blob: _blob, ...row }) => row);
+      })();
+      this.bookMetadataCache = work;
+      void work.catch(() => {
+        if (this.bookMetadataCache === work) this.bookMetadataCache = undefined;
+      });
+    }
+    return this.bookMetadataCache;
   }
 
   async listBooks(): Promise<BookRow[]> {
@@ -1109,6 +1124,7 @@ export class LibraryStore {
   }
 
   async removeBook(seriesId: string): Promise<void> {
+    this.bookMetadataCache = undefined;
     await this.db.remove("books", seriesId);
     await this.db.remove("bookFiles", seriesId);
   }

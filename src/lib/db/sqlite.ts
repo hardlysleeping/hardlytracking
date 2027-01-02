@@ -250,6 +250,19 @@ export class SqliteDatabase implements Database {
   }
 
   /**
+   * Metadata-only rows. Legacy rows kept their Blob inline; returning those documents through `all`
+   * re-encoded megabytes of base64 into a Blob only for callers that immediately strip it. Remove
+   * the `blob` field in SQLite before the row crosses IPC and never decode it here.
+   */
+  async allMetadata<T>(store: StoreName): Promise<T[]> {
+    const rows = await this.db.select<Array<{ doc: string }>>(
+      `SELECT json_remove(doc, '$."blob"') AS doc FROM records WHERE store = $1`,
+      [store],
+    );
+    return rows.map((row) => JSON.parse(row.doc) as T);
+  }
+
+  /**
    * The rows whose key starts with `prefix`.
    *
    * `substr(key, 1, length($2)) = $2` rather than `LIKE $2 || '%'`: a chapter id may contain `%` or

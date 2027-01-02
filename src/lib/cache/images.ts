@@ -86,11 +86,14 @@ export class ImageCache {
   private retiring: string[] = [];
   /** Last metadata touch per URL, so scrolling over cached covers is not a database write per tile. */
   private touchedAt = new Map<string, number>();
+  /** Metadata rows only, shared by Settings and eviction; never holds a blob or base64 document. */
+  private metadataCache: ImageRow[] | null = null;
   private pruneTimer: ReturnType<typeof setTimeout> | null = null;
   policy: CachePolicy = { ...CACHE_POLICY_DEFAULT };
 
   attach(db: Database, policy?: Partial<CachePolicy>, fetcher?: (input: string, init?: RequestInit) => Promise<Response>): void {
     this.db = db;
+    this.metadataCache = null;
     if (policy !== undefined) this.policy = { ...this.policy, ...policy };
     if (fetcher !== undefined) this.fetcher = fetcher;
   }
@@ -100,11 +103,21 @@ export class ImageCache {
     void this.prune();
   }
 
-  /** Every row, for the Settings sentence and for eviction. */
+  /** Every row, for the Settings sentence and for eviction. Metadata only, cached between writes. */
   async entries(): Promise<CacheEntry[]> {
     if (this.db === null) return [];
-    const rows = await this.db.all<ImageRow>("imageCache");
-    return rows.map((row) => ({
+    if (this.metadataCache === null) {
+      const rows = this.db.allMetadata !== undefined
+        ? await this.db.allMetadata<ImageRow>("imageCache")
+        : await this.db.all<ImageRow>("imageCache");
+      this.metadataCache = rows.map((row) => ({
+        key: row.key,
+        bytes: row.bytes,
+        at: row.at,
+        usedAt: row.usedAt,
+      }));
+    }
+    return this.metadataCache.map((row) => ({
       key: row.key,
       bytes: row.bytes,
       at: row.at,
@@ -113,6 +126,18 @@ export class ImageCache {
       // network to fall back on, so evicting its cover would blank it permanently. Never in the plan.
       pinned: row.key.startsWith(STORED_IMAGE_SCHEME),
     }));
+  }
+
+  private rememberRow(row: ImageRow): void {
+    if (this.metadataCache === null) return;
+    const index = this.metadataCache.findIndex((entry) => entry.key === row.key);
+    if (index === -1) this.metadataCache.push(row);
+    else this.metadataCache[index] = row;
+  }
+
+  private forgetRow(key: string): void {
+    if (this.metadataCache === null) return;
+    this.metadataCache = this.metadataCache.filter((row) => row.key !== key);
   }
 
   async usage(): Promise<number> {
@@ -215,6 +240,7 @@ export class ImageCache {
     const now = Date.now();
     await this.db!.put("imageCache", { key, bytes: blob.size, at: now, usedAt: now } as unknown as Record<string, unknown>);
     await this.db!.put("imageCacheData", { key, blob });
+    this.rememberRow({ key, bytes: blob.size, at: now, usedAt: now });
   }
 
   /** The bytes for a row, from where they are: beside it (new rows) or inside it (old ones). */
@@ -268,6 +294,7 @@ export class ImageCache {
     if (row === undefined) return;
     const { blob: _blob, ...metadata } = row;
     await this.db.put("imageCache", { ...metadata, usedAt: now } as unknown as Record<string, unknown>);
+    this.rememberRow({ ...metadata, usedAt: now });
   }
 
   /** Queue one eviction pass after a burst of new pictures instead of scanning per picture. */
@@ -331,6 +358,7 @@ export class ImageCache {
       }
       await this.db.remove("imageCache", key);
       await this.db.remove("imageCacheData", key);
+      this.forgetRow(key);
     }
     return { removed: doomed.length, freed };
   }
@@ -342,7 +370,7 @@ export class ImageCache {
       this.pruneTimer = null;
     }
     if (this.db === null) return { removed: 0, freed: 0 };
-    const rows = await this.db.all<ImageRow>("imageCache");
+    const rows = await this.entries();
     let freed = 0;
     for (const row of rows) {
       freed += row.bytes;
@@ -354,6 +382,7 @@ export class ImageCache {
     this.retiring = [];
     this.urls.clear();
     this.touchedAt.clear();
+    this.metadataCache = [];
     return { removed: rows.length, freed };
   }
 }

@@ -137,6 +137,8 @@ export interface Database {
   put(store: StoreName, value: Record<string, unknown>): Promise<void>;
   putMany?(store: StoreName, rows: Record<string, unknown>[]): Promise<void>;
   all<T>(store: StoreName): Promise<T[]>;
+  /** Metadata-only rows: binary fields are omitted before crossing the engine boundary. */
+  allMetadata?<T>(store: StoreName): Promise<T[]>;
   /**
    * Every row whose key starts with `prefix`, without reading the rest of the store.
    *

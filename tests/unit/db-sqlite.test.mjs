@@ -98,6 +98,21 @@ test("a Blob comes back a Blob, with its type and its bytes", async () => {
   });
 });
 
+test("metadata reads omit inline blobs instead of decoding them", async () => {
+  await withDatabase(async (db) => {
+    const bytes = new Uint8Array(64).fill(7);
+    await db.put("imageCache", { key: "https://example.test/legacy.jpg", blob: new Blob([bytes], { type: "image/jpeg" }), bytes: 64, at: 1, usedAt: 2 });
+    await db.put("books", { seriesId: "local:legacy", chapterId: "local:legacy#1", name: "legacy.cbz", kind: "cbz", pageCount: 4, bytes: 64, addedAt: 1, blob: new Blob([bytes], { type: "application/zip" }) });
+
+    const images = await db.allMetadata("imageCache");
+    const books = await db.allMetadata("books");
+    assert.deepEqual(images, [{ key: "https://example.test/legacy.jpg", bytes: 64, at: 1, usedAt: 2 }]);
+    assert.equal("blob" in books[0], false);
+    assert.equal(books[0].seriesId, "local:legacy");
+    assert.equal(books[0].bytes, 64);
+  });
+});
+
 test("a nested Blob (a download page row) also survives", async () => {
   await withDatabase(async (db) => {
     const bytes = new Uint8Array([1, 2, 3, 4, 5]);
